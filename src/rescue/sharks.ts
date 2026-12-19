@@ -83,6 +83,8 @@ export class Sharks {
   private readonly rand: () => number
   private readonly targetList: TracerTarget[] = []
   private clock = 0
+  private elapsed = 0
+  private extraSpawned = 0
 
   constructor(seed: number, victims: Victim[]) {
     this.victims = victims
@@ -151,6 +153,8 @@ export class Sharks {
       return events
     }
     this.clock += dt
+    this.elapsed += dt
+    this.spawnEscalation()
     for (const shark of this.sharks) {
       shark.hitFlash = Math.max(0, shark.hitFlash - dt)
       const victim = this.victims[shark.victim]
@@ -369,6 +373,30 @@ export class Sharks {
           radius: part.radius,
         })
       }
+    }
+  }
+
+  // Add a distinct hunter for each surviving swimmer at later mission stages.
+  // The cap keeps long missions challenging without creating an unbounded school.
+  private spawnEscalation() {
+    const desired = Math.min(5, Math.floor(this.elapsed / 150))
+    while (this.extraSpawned < desired && this.victims.length > 0) {
+      const id = this.sharks.length
+      const victimIndex = this.extraSpawned % this.victims.length
+      const victim = this.victims[victimIndex]
+      const angle = this.rand() * TAU
+      const radius = 25 + this.rand() * 15
+      const x = victim.x + Math.sin(angle) * radius
+      const z = victim.z - Math.cos(angle) * radius
+      this.sharks.push({
+        kind: 'shark', id, victim: victimIndex, x, z,
+        heading: Math.atan2(victim.x - x, -(victim.z - z)),
+        speed: 4.8 + this.rand() * 1.4, state: 'circle', stateTime: 0,
+        orbitAngle: angle, orbitRate: (0.19 + this.rand() * 0.08) * (this.rand() < 0.5 ? -1 : 1),
+        orbitRadius: radius, attackDelay: 8 + this.rand() * 8, attackCount: 0,
+        health: MAX_HEALTH, surface: 0.18, deadTime: 0, hitFlash: 0,
+      })
+      this.extraSpawned++
     }
   }
 

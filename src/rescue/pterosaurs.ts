@@ -101,6 +101,8 @@ export class Pterosaurs {
   private readonly rand: () => number
   private readonly targetList: TracerTarget[] = []
   private clock = 0
+  private elapsed = 0
+  private extraSpawned = 0
 
   constructor(seed: number, victims: Victim[], count = 3) {
     this.victims = victims
@@ -190,6 +192,8 @@ export class Pterosaurs {
       return events
     }
     this.clock += dt
+    this.elapsed += dt
+    this.spawnEscalation(observer)
     for (const pterosaur of this.pterosaurs) {
       pterosaur.hitFlash = Math.max(0, pterosaur.hitFlash - dt)
       if (pterosaur.state === 'gone') continue
@@ -546,6 +550,30 @@ export class Pterosaurs {
           radius: part.radius,
         })
       }
+    }
+  }
+
+  private spawnEscalation(observer: PterosaurObserver) {
+    const desired = Math.min(4, Math.floor(this.elapsed / 120))
+    while (this.extraSpawned < desired) {
+      const id = this.pterosaurs.length
+      const angle = this.rand() * TAU
+      const radius = 90 + this.rand() * 65
+      const x = observer.x + Math.sin(angle) * radius
+      const z = observer.z - Math.cos(angle) * radius
+      const cruise = 19 + this.rand() * 9
+      this.pterosaurs.push({
+        kind: 'pterosaur', id, x, y: cruise, z, vx: 0, vy: 0, vz: 0,
+        heading: Math.atan2(observer.x - x, -(observer.z - z)),
+        speed: 8.5 + this.rand() * 2, state: 'roam', stateTime: 0,
+        targetKind: id % 2 ? 'boat' : 'victim',
+        targetIndex: this.victims.length ? id % this.victims.length : -1,
+        cruise, cruiseSpeed: 12, health: MAX_HEALTH,
+        attackDelay: 4 + this.rand() * 5, attackCount: 0,
+        wanderAngle: angle + Math.PI, wanderRadius: 55 + this.rand() * 40,
+        homeX: observer.x, homeZ: observer.z, deadTime: 0, hitFlash: 0,
+      })
+      this.extraSpawned++
     }
   }
 

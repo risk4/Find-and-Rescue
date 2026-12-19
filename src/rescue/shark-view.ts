@@ -133,7 +133,7 @@ export function makeSharks(world: World, sharks: Sharks) {
   const tail = tailGeometry()
   const material = finishMaterial(world)
   material.side = DoubleSide
-  const views = sharks.sharks.map(() => {
+  const makeView = () => {
     const sharkGroup = new Group()
     const bodyMesh = new Mesh(body, material)
     const tailMesh = new Mesh(tail, material)
@@ -143,7 +143,8 @@ export function makeSharks(world: World, sharks: Sharks) {
     sharkGroup.add(bodyMesh, tailMesh)
     group.add(sharkGroup)
     return { group: sharkGroup, tail: tailMesh }
-  })
+  }
+  const views = sharks.sharks.map(makeView)
   const burstGeometry = new SphereGeometry(1, 8, 6)
   const bursts: Burst[] = []
 
@@ -165,6 +166,7 @@ export function makeSharks(world: World, sharks: Sharks) {
       bursts.push({ mesh, age: 0, life: large ? 0.8 : 0.45, large })
     },
     update(sea: Sea, time: number, dt: number) {
+      while (views.length < sharks.sharks.length) views.push(makeView())
       sharks.sharks.forEach((shark, index) => {
         const view = views[index]
         if (shark.state === 'gone') {

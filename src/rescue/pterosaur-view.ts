@@ -10,7 +10,7 @@ import { Yard, type Finish } from '../boat/yard.ts'
 import { finishMaterial } from '../helicopter/helicopter.ts'
 import type { World } from '../render/world.ts'
 import { clamp, TAU } from '../simulation/math.ts'
-import type { Pterosaurs } from './pterosaurs.ts'
+import type { Pterosaur, Pterosaurs } from './pterosaurs.ts'
 import {
   PTEROSAUR_WING_FLAP,
   PTEROSAUR_WING_PIVOT,
@@ -237,7 +237,7 @@ export function makePterosaurs(world: World, pterosaurs: Pterosaurs) {
   const wingGeometryShared = wingGeometry()
   const material = finishMaterial(world)
   material.side = DoubleSide
-  const views: View[] = pterosaurs.pterosaurs.map((pterosaur) => {
+  const makeView = (pterosaur: Pterosaur): View => {
     const pterosaurGroup = new Group()
     const body = new Mesh(bodyGeometryShared, material)
     const rightWing = new Mesh(wingGeometryShared, material)
@@ -268,7 +268,8 @@ export function makePterosaurs(world: World, pterosaurs: Pterosaurs) {
       lastHeading: pterosaur.heading,
       flapPhase: pterosaur.id * 1.3,
     }
-  })
+  }
+  const views: View[] = pterosaurs.pterosaurs.map(makeView)
   const burstGeometry = new SphereGeometry(1, 8, 6)
   const bursts: Burst[] = []
 
@@ -290,6 +291,9 @@ export function makePterosaurs(world: World, pterosaurs: Pterosaurs) {
       bursts.push({ mesh, age: 0, life: large ? 0.85 : 0.45, large })
     },
     update(time: number, dt: number) {
+      while (views.length < pterosaurs.pterosaurs.length) {
+        views.push(makeView(pterosaurs.pterosaurs[views.length]))
+      }
       pterosaurs.pterosaurs.forEach((pterosaur, index) => {
         const view = views[index]
         if (pterosaur.state === 'gone') {

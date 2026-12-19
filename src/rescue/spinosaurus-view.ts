@@ -11,7 +11,7 @@ import { finishMaterial } from '../helicopter/helicopter.ts'
 import type { World } from '../render/world.ts'
 import type { Sea } from '../ocean/spectrum.ts'
 import { clamp, TAU } from '../simulation/math.ts'
-import { spinosaurusLift, type Spinosauruses } from './spinosauruses.ts'
+import { spinosaurusLift, type Spinosaurus, type Spinosauruses } from './spinosauruses.ts'
 import {
   spinosaurusEye,
   spinosaurusSailProfile,
@@ -196,7 +196,7 @@ export function makeSpinosauruses(world: World, spinosauruses: Spinosauruses) {
   const tailGeometryShared = tailGeometry()
   const material = finishMaterial(world)
   material.side = DoubleSide
-  const views: View[] = spinosauruses.spinosauruses.map((spinosaurus) => {
+  const makeView = (spinosaurus: Spinosaurus): View => {
     const spinosaurusGroup = new Group()
     const body = new Mesh(bodyGeometryShared, material)
     const tail = new Mesh(tailGeometryShared, material)
@@ -215,7 +215,8 @@ export function makeSpinosauruses(world: World, spinosauruses: Spinosauruses) {
       wakeTimer: 0.35 + spinosaurus.id * 0.19,
       wakeSide: true,
     }
-  })
+  }
+  const views: View[] = spinosauruses.spinosauruses.map(makeView)
   const burstGeometry = new SphereGeometry(1, 8, 6)
   const bursts: Burst[] = []
 
@@ -242,6 +243,9 @@ export function makeSpinosauruses(world: World, spinosauruses: Spinosauruses) {
       dt: number,
       splash?: (x: number, y: number, z: number, width: number) => void,
     ) {
+      while (views.length < spinosauruses.spinosauruses.length) {
+        views.push(makeView(spinosauruses.spinosauruses[views.length]))
+      }
       spinosauruses.spinosauruses.forEach((spinosaurus, index) => {
         const view = views[index]
         if (spinosaurus.state === 'gone') {

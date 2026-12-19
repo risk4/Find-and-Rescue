@@ -105,6 +105,8 @@ export class Spinosauruses {
   private readonly rand: () => number
   private readonly targetList: TracerTarget[] = []
   private clock = 0
+  private elapsed = 0
+  private extraSpawned = 0
 
   constructor(seed: number, victims: Victim[], count = 2) {
     this.victims = victims
@@ -189,6 +191,8 @@ export class Spinosauruses {
       return events
     }
     this.clock += dt
+    this.elapsed += dt
+    this.spawnEscalation(observer)
     for (const spinosaurus of this.spinosauruses) {
       spinosaurus.hitFlash = Math.max(0, spinosaurus.hitFlash - dt)
       if (spinosaurus.state === 'gone') continue
@@ -424,6 +428,28 @@ export class Spinosauruses {
           radius: part.radius,
         })
       }
+    }
+  }
+
+  private spawnEscalation(observer: SpinosaurusObserver) {
+    const desired = Math.min(3, Math.floor(this.elapsed / 180))
+    while (this.extraSpawned < desired) {
+      const id = this.spinosauruses.length
+      const angle = this.rand() * TAU
+      const radius = 125 + this.rand() * 65
+      const x = observer.x + Math.sin(angle) * radius
+      const z = observer.z - Math.cos(angle) * radius
+      const targetKind: SpinosaurusTargetKind =
+        id % 2 === 0 || observer.kind === 'helicopter' ? 'boat' : 'victim'
+      this.spinosauruses.push({
+        kind: 'spinosaurus', id, x, z, vx: 0, vz: 0,
+        heading: Math.atan2(observer.x - x, -(observer.z - z)),
+        speed: 5.2, baseSpeed: 5.2, heave: 0, heaveVelocity: 0,
+        state: 'swim', stateTime: 0, targetKind,
+        targetIndex: this.victims.length ? this.extraSpawned % this.victims.length : -1,
+        health: MAX_HEALTH, attackCount: 0, deadTime: 0, hitFlash: 0,
+      })
+      this.extraSpawned++
     }
   }
 

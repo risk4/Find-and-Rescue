@@ -13,6 +13,7 @@ import type { Encounters, OffshoreField } from '../simulation/encounters.ts'
 import { makeWhale } from './whale.ts'
 import { makeJellyfish } from './jellyfish.ts'
 import { makeAbyss } from './abyss.ts'
+import { makeWrecks } from './wrecks.ts'
 
 // Normally no underwater layer is in range. Allocate its buffers on first
 // use. Separate sources let animals pass above the ruins without either
@@ -61,6 +62,7 @@ export class Depth {
     const whale = makeWhale(world)
     whale.scale.setScalar(2.14)
     const ruins = makeAbyss(world, compact)
+    ruins.add(makeWrecks(world))
     ruins.scale.set(2.37, 1.63, 2.37)
     ruins.rotation.x = 0.091
     ruins.rotation.z = -0.048

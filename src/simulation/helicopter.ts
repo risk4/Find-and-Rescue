@@ -52,6 +52,9 @@ export class Helicopter {
   private carrier = 0
   private floor = 0
   private clock = 0
+  private damageRoll = 0
+  private damagePitch = 0
+  damage = 0
   private started = false
 
   constructor(model: HelicopterModelId = 'rescue') {
@@ -72,6 +75,8 @@ export class Helicopter {
     this.heading = heading
     this.speed = clamp(speed, -spec.reverse, spec.cruise)
     this.yawRate = this.rudder = this.pitch = this.roll = this.heaveVelocity = 0
+    this.damageRoll = this.damagePitch = 0
+    this.damage = 0
     this.waveCarrierVelocity = 0
     this.carrier = sea.rogue?.height(x, z) ?? 0
     this.floor = water
@@ -81,6 +86,13 @@ export class Helicopter {
     this.hoist = this.hoistGoal = 0
     this.started = true
     this.pose()
+  }
+
+  hit(severity = 0.16) {
+    this.damage = clamp(this.damage + severity, 0, 1)
+    const direction = this.yawRate >= 0 ? -1 : 1
+    this.damageRoll = clamp(this.damageRoll + severity * direction, -0.48, 0.48)
+    this.damagePitch = clamp(this.damagePitch + severity * 0.42, -0.24, 0.34)
   }
 
   toggleWinch() {
@@ -179,8 +191,10 @@ export class Helicopter {
     const targetRoll =
       clamp(-this.yawRate * Math.max(this.speed, 0) * spec.rollGain, -spec.rollLimit, spec.rollLimit) +
       0.015 * gust(t, 3) * shake
-    this.pitch = damp(this.pitch, targetPitch, 2.8, dt)
-    this.roll = damp(this.roll, targetRoll, 3.1, dt)
+    this.damageRoll = damp(this.damageRoll, 0, 0.055, dt)
+    this.damagePitch = damp(this.damagePitch, 0, 0.035, dt)
+    this.pitch = damp(this.pitch, targetPitch + this.damagePitch, 2.8, dt)
+    this.roll = damp(this.roll, targetRoll + this.damageRoll, 3.1, dt)
     this.pose()
 
     // Rotor wash and engine load.

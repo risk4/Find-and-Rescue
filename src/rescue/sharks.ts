@@ -3,6 +3,7 @@ import type { TracerTarget } from '../simulation/guns.ts'
 import { randomStream, TAU } from '../simulation/math.ts'
 import type { Victim } from './rescue.ts'
 import { sharkTargetParts } from './shark-shape.ts'
+import { difficultySettings, type Difficulty } from './difficulty.ts'
 
 export {
   SHARK_DORSAL_TIP,
@@ -15,7 +16,7 @@ export type SharkState = 'circle' | 'windup' | 'lunge' | 'repel' | 'flee' | 'dea
 export interface Shark {
   readonly kind: 'shark'
   readonly id: number
-  readonly victim: number
+  victim: number
   x: number
   z: number
   /** Navigation heading: zero points towards -Z, positive turns starboard. */
@@ -51,7 +52,7 @@ const ENGAGE_RANGE = 165
 const REPEL_RANGE = 28
 const WINDUP_TIME = 2.6
 const LUNGE_TIME = 3
-const MAX_HEALTH = 3
+const MAX_HEALTH = 4
 
 /** Shared body lift for the simulation and procedural renderer. */
 export function sharkLift(
@@ -85,8 +86,10 @@ export class Sharks {
   private clock = 0
   private elapsed = 0
   private extraSpawned = 0
+  private readonly difficulty: Difficulty
 
-  constructor(seed: number, victims: Victim[]) {
+  constructor(seed: number, victims: Victim[], difficulty: Difficulty = 'standard') {
+    this.difficulty = difficulty
     this.victims = victims
     this.rand = randomStream(seed)
     for (let i = 0; i < victims.length; i++) {
@@ -166,12 +169,21 @@ export class Sharks {
         continue
       }
       if (victim.saved || victim.lost) {
-        if (shark.state !== 'flee') {
-          shark.state = 'flee'
+        const alternative = this.victims.findIndex((candidate) => !candidate.saved && !candidate.lost)
+        if (alternative >= 0) {
+          shark.victim = alternative
+          shark.state = 'circle'
           shark.stateTime = 0
+          shark.surface = Math.min(shark.surface, 0.32)
+          shark.attackDelay = 7 + this.rand() * 8
+        } else {
+          if (shark.state !== 'flee') {
+            shark.state = 'flee'
+            shark.stateTime = 0
+          }
+          this.flee(shark, victim, dt)
+          continue
         }
-        this.flee(shark, victim, dt)
-        continue
       }
 
       const craftDistance = distance(observer.x, observer.z, victim.x, victim.z)
@@ -209,7 +221,10 @@ export class Sharks {
     const desiredX = victim.x + Math.sin(shark.orbitAngle) * radius
     const desiredZ = victim.z - Math.cos(shark.orbitAngle) * radius
     this.steer(shark, desiredX, desiredZ, shark.speed, dt)
-    if (craftDistance < ENGAGE_RANGE) shark.attackDelay -= dt
+    if (craftDistance < ENGAGE_RANGE) {
+      const aggression = this.difficulty === 'extreme' ? 1.35 : this.difficulty === 'relaxed' ? 0.78 : 1
+      shark.attackDelay -= dt * aggression
+    }
     if (shark.attackDelay <= 0 && craftDistance < ENGAGE_RANGE) {
       shark.state = 'windup'
       shark.stateTime = 0
@@ -379,10 +394,12 @@ export class Sharks {
   // Add a distinct hunter for each surviving swimmer at later mission stages.
   // The cap keeps long missions challenging without creating an unbounded school.
   private spawnEscalation() {
-    const desired = Math.min(5, Math.floor(this.elapsed / 150))
-    while (this.extraSpawned < desired && this.victims.length > 0) {
+    const { sharkInterval: interval, sharkCap: cap } = difficultySettings[this.difficulty]
+    const desired = Math.min(cap, Math.floor(this.elapsed / interval))
+    while (this.extraSpawned < desired) {
       const id = this.sharks.length
-      const victimIndex = this.extraSpawned % this.victims.length
+      const living = this.victims.map((victim, index) => ({ victim, index })).filter(({ victim }) => !victim.saved && !victim.lost)
+      const victimIndex = living.length ? living[this.extraSpawned % living.length].index : this.extraSpawned % this.victims.length
       const victim = this.victims[victimIndex]
       const angle = this.rand() * TAU
       const radius = 25 + this.rand() * 15
@@ -400,13 +417,19 @@ export class Sharks {
     }
   }
 
+  /** Whether an identified shark can be engaged by the automatic torpedo. */
+  isAlive(id: number) {
+    const shark = this.sharks.find((candidate) => candidate.id === id)
+    return !!shark && !['dead', 'gone', 'flee'].includes(shark.state)
+  }
+
   /** Apply ballistic damage. Returns an event for HUD and audio feedback. */
   hit(id: number, damage = 1): SharkEvent | null {
     const shark = this.sharks.find((candidate) => candidate.id === id)
     if (!shark || shark.state === 'dead' || shark.state === 'gone' || shark.state === 'flee') {
       return null
     }
-    shark.health = Math.max(0, shark.health - Math.max(1, damage))
+    shark.health = Math.max(0, shark.health - damage)
     shark.hitFlash = 0.42
     if (shark.health <= 0) {
       shark.state = 'dead'

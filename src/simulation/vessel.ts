@@ -64,6 +64,7 @@ export class Vessel {
   private autoCruise = true
   impact = 0
   slam = 0
+  damage = 0
   bowContact = 0
   readonly course = new Vector3()
   /** Complete world-space velocity, including hull heave. */
@@ -81,6 +82,10 @@ export class Vessel {
   /** Smoothed vertical velocity of the long-wave carrier. */
   get carrierVelocity() {
     return this.waveCarrierVelocity
+  }
+
+  hit(severity: number) {
+    this.damage = clamp(this.damage + Math.max(0, severity), 0, 1)
   }
 
   // Integrate steering separately from buoyancy, so an unpowered boat still drifts.

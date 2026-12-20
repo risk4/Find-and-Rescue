@@ -58,9 +58,11 @@ test('Sharks are targetable, take ballistic damage and leave the target list whe
   const id = sharks.targets[0].id
   const wounded = sharks.hit(id, 1)
   assert.equal(wounded.type, 'wounded')
-  assert.equal(wounded.health, 2)
+  assert.equal(wounded.health, 3)
   assert.equal(sharks.sharks[id].state, 'circle')
-  const killed = sharks.hit(id, 2)
+  assert.equal(sharks.hit(id, 1).type, 'wounded')
+  assert.equal(sharks.hit(id, 1).type, 'wounded')
+  const killed = sharks.hit(id, 1)
   assert.equal(killed.type, 'killed')
   assert.equal(sharks.sharks[id].state, 'dead')
   assert.equal(sharks.hit(id, 1), null, 'a dead shark cannot report another hit')

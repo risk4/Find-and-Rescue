@@ -19,6 +19,12 @@ import {
   type WeatherKind,
   type WeatherMode,
 } from './weather.ts'
+import {
+  forestWeatherSpecs,
+  isForestWeatherMode,
+  type ForestWeatherMode,
+} from './forest-weather.ts'
+import { isLandVehicleModel, landVehicleSpecs, type LandVehicleModel } from './land-vehicle.ts'
 
 let messageTimer = 0
 export function notify(text: string, duration = 1800) {
@@ -35,6 +41,37 @@ const craftKey = 'storm-passage.craft'
 const weatherKey = 'storm-passage.weather'
 const boatKey = 'storm-passage.boat'
 const heliKey = 'storm-passage.heli'
+const difficultyKey = 'storm-passage.difficulty'
+const creatureStyleKey = 'storm-passage.creature-style'
+const forestWeatherKey = 'storm-passage.forest-weather'
+const landVehicleKey = 'storm-passage.land-vehicle'
+export type CreatureStyle = 'monster' | 'realistic'
+import type { Difficulty } from '../rescue/difficulty.ts'
+import { chooseEnvironment, initialEnvironment, type EnvironmentKind } from './environment.ts'
+
+export function initialCreatureStyle(options: URLSearchParams): CreatureStyle {
+  const value = options.get('creature')
+  if (value === 'monster' || value === 'realistic') return value
+  try {
+    const saved = localStorage.getItem(creatureStyleKey)
+    if (saved === 'monster' || saved === 'realistic') return saved
+  } catch {
+    // Storage can be blocked on private or offline pages.
+  }
+  return 'monster'
+}
+
+export function initialDifficulty(options: URLSearchParams): Difficulty {
+  const value = options.get('difficulty')
+  if (value === 'relaxed' || value === 'standard' || value === 'extreme') return value
+  try {
+    const saved = localStorage.getItem(difficultyKey)
+    if (saved === 'relaxed' || saved === 'standard' || saved === 'extreme') return saved
+  } catch {
+    // Storage can be blocked on private or offline pages.
+  }
+  return 'standard'
+}
 
 // Automatic fire at threatening sharks, pterosaurs and Spinosaurus is on unless switched off.
 export function initialAutoFire(options: URLSearchParams) {
@@ -77,6 +114,30 @@ export function initialWeather(options: URLSearchParams): WeatherMode {
     // Storage can be blocked on private or offline pages.
   }
   return 'storm'
+}
+
+export function initialForestWeather(options: URLSearchParams): ForestWeatherMode {
+  const override = options.get('forestWeather')
+  if (isForestWeatherMode(override)) return override
+  try {
+    const saved = localStorage.getItem(forestWeatherKey)
+    if (isForestWeatherMode(saved)) return saved
+  } catch {
+    // Storage can be blocked on private or offline pages.
+  }
+  return 'clear'
+}
+
+export function initialLandVehicle(options: URLSearchParams): LandVehicleModel {
+  const override = options.get('vehicle')
+  if (isLandVehicleModel(override)) return override
+  try {
+    const saved = localStorage.getItem(landVehicleKey)
+    if (isLandVehicleModel(saved)) return saved
+  } catch {
+    // Storage can be blocked on private or offline pages.
+  }
+  return 'f150'
 }
 
 export function initialBoat(options: URLSearchParams): BoatModelId {
@@ -137,10 +198,12 @@ export class Controls {
   private hidden = false
   private stopped = false
   private suspended = false
+  private startLocked = true
   private drawUntil = 0
   private lastCursor = 0
   private winchPending = false
   private readonly sound: StormAudio
+  private readonly forestMode: boolean
 
   private readonly encounterSwitch = document.querySelector<HTMLInputElement>('#encounters')!
   private readonly autoFireSwitch = document.querySelector<HTMLInputElement>('#autofire')!
@@ -157,9 +220,32 @@ export class Controls {
   private readonly heliInputs = [
     ...document.querySelectorAll<HTMLInputElement>('input[name="heli"]'),
   ]
+  private readonly difficultyInputs = [
+    ...document.querySelectorAll<HTMLInputElement>('input[name="difficulty"]'),
+  ]
+  private readonly creatureStyleInputs = [
+    ...document.querySelectorAll<HTMLInputElement>('input[name="creature-style"]'),
+  ]
+  private readonly forestWeatherInputs = [
+    ...document.querySelectorAll<HTMLInputElement>('input[name="forest-weather"]'),
+  ]
+  private readonly landVehicleInputs = [
+    ...document.querySelectorAll<HTMLInputElement>('input[name="land-vehicle"]'),
+  ]
 
   get encounters() {
     return this.encounterSwitch.checked
+  }
+
+  get difficulty(): Difficulty {
+    const value = this.difficultyInputs.find((input) => input.checked)?.value
+    return value === 'relaxed' || value === 'extreme' ? value : 'standard'
+  }
+
+  get creatureStyle(): CreatureStyle {
+    return this.creatureStyleInputs.find((input) => input.checked)?.value === 'realistic'
+      ? 'realistic'
+      : 'monster'
   }
 
   get craft(): CraftKind {
@@ -171,6 +257,16 @@ export class Controls {
   get weather(): WeatherMode {
     const value = this.weatherInputs.find((input) => input.checked)?.value
     return isWeatherMode(value) ? value : 'storm'
+  }
+
+  get forestWeather(): ForestWeatherMode {
+    const value = this.forestWeatherInputs.find((input) => input.checked)?.value
+    return isForestWeatherMode(value) ? value : 'clear'
+  }
+
+  get landVehicle(): LandVehicleModel {
+    const value = this.landVehicleInputs.find((input) => input.checked)?.value
+    return isLandVehicleModel(value) ? value : 'f150'
   }
 
   get boat(): BoatModelId {
@@ -194,6 +290,10 @@ export class Controls {
   }
 
   private syncArmed() {
+    if (this.forestMode) {
+      this.touch?.setArmed(landVehicleSpecs[this.landVehicle].armed)
+      return
+    }
     const spec = this.craft === 'boat' ? boatSpecs[this.boat] : helicopterSpecs[this.heli]
     this.touch?.setArmed(Boolean(spec.gun))
   }
@@ -213,10 +313,22 @@ export class Controls {
     this.winchPending = false
   }
 
+  /** Lock a fresh mission behind its explicit start screen. */
+  requireStart() {
+    this.startLocked = true
+    this.suspended = true
+    const screen = document.getElementById('start-screen')!
+    screen.hidden = false
+    ;(document.getElementById('start-button') as HTMLButtonElement).focus({ preventScroll: true })
+    this.clearInput()
+    this.sound.pause(true)
+    this.drawUntil = performance.now() + 690
+  }
+
   /** Suspend game input while a modal summary is open. */
   setSuspended(suspended: boolean) {
-    this.suspended = suspended
-    if (suspended) this.clearInput()
+    this.suspended = suspended || this.startLocked
+    if (this.suspended) this.clearInput()
     this.sound.pause(this.paused)
     this.drawUntil = performance.now() + 690
   }
@@ -232,6 +344,7 @@ export class Controls {
     boat: BoatModelId = 'rescue',
     heli: HelicopterModelId = 'rescue',
     autoFire = true,
+    difficulty: Difficulty = 'standard',
   ) {
     this.sound = sound
     const wake = () => {
@@ -240,6 +353,35 @@ export class Controls {
       clearTimeout(this.lastCursor)
       this.lastCursor = window.setTimeout(() => canvas.classList.add('idle'), 2000)
     }
+    const startScreen = document.getElementById('start-screen')!
+    const startButton = document.getElementById('start-button')!
+    const environment = initialEnvironment(new URLSearchParams(location.search))
+    this.forestMode = environment === 'forest'
+    document.body.classList.toggle('environment-forest', this.forestMode)
+    const status = document.getElementById('environment-status')
+    if (status) {
+      status.textContent = this.forestMode
+        ? 'Mode hutan: kendarai kendaraan darat, hadapi ancaman hutan, dan bertahan 2 menit. Cuaca dan kendaraan dapat diganti kapan saja lewat Pengaturan.'
+        : 'Mode laut: selamatkan 5 korban yang hanyut dan kembali ke pangkalan. Cuaca dan kendaraan dapat diganti kapan saja lewat Pengaturan.'
+    }
+    const startTitle = document.getElementById('start-title')
+    if (startTitle) startTitle.textContent = this.forestMode ? 'Siap menjelajah hutan?' : 'Siap untuk misi?'
+    const environmentInputs = [...document.querySelectorAll<HTMLInputElement>('input[name="environment"]')]
+    for (const input of environmentInputs) input.checked = input.value === environment
+    for (const input of environmentInputs) input.addEventListener('change', () => {
+      if (input.checked && (input.value === 'sea' || input.value === 'forest')) {
+        chooseEnvironment(input.value as EnvironmentKind)
+        location.reload()
+      }
+    })
+    startButton.addEventListener('click', () => {
+      this.startLocked = false
+      startScreen.hidden = true
+      this.setSuspended(false)
+      canvas.focus({ preventScroll: true })
+      sound.unlock()
+      wake()
+    })
     const settings = document.getElementById('settings')!
     const button = document.getElementById('settings-button')!
     const panel = document.getElementById('settings-panel')!
@@ -258,13 +400,32 @@ export class Controls {
     document.addEventListener('focusin', dismiss)
     this.encounterSwitch.checked = encounters
     this.autoFireSwitch.checked = autoFire
+    for (const input of this.difficultyInputs) input.checked = input.value === difficulty
+    for (const input of this.difficultyInputs) input.addEventListener('change', () => {
+      const value = this.difficulty
+      saveSetting(difficultyKey, 'difficulty', value)
+      wake()
+      notify(`Tingkat kesulitan: ${{ relaxed: 'Santai', standard: 'Standar', extreme: 'Ekstrem' }[value]} · berlaku pada misi berikutnya`, 2600)
+    })
+    const creatureStyle = initialCreatureStyle(new URLSearchParams(location.search))
+    for (const input of this.creatureStyleInputs) input.checked = input.value === creatureStyle
+    for (const input of this.creatureStyleInputs) input.addEventListener('change', () => {
+      const value = this.creatureStyle
+      saveSetting(creatureStyleKey, 'creature', value)
+      wake()
+      notify(`Makhluk laut: ${value === 'monster' ? 'belut leviathan' : 'belut moray raksasa'} · berlaku pada misi berikutnya`, 3000)
+    })
     const autoFireChanged = () => {
       saveSetting(autoFireKey, 'autofire', this.autoFire ? 'on' : 'off')
       wake()
       notify(
         this.autoFire
-          ? 'Tembak otomatis aktif · senapan membidik hiu, pterosaurus, dan spinosaurus yang mengancam · Q tembak manual'
-          : 'Tembak otomatis mati · tahan Q untuk menembak manual',
+          ? this.forestMode
+            ? 'Tembak otomatis aktif · kendaraan tempur membidik ancaman hutan di depan · Q tembak manual'
+            : 'Tembak otomatis aktif · senapan membidik hiu, pterosaurus, dan spinosaurus yang mengancam · Q tembak manual'
+          : this.forestMode
+            ? 'Tembak otomatis mati · tahan Q untuk menembak manual di kendaraan tempur'
+            : 'Tembak otomatis mati · tahan Q untuk menembak manual',
         2800,
       )
     }
@@ -278,7 +439,7 @@ export class Controls {
     for (const input of this.craftInputs) input.checked = input.value === craft
     const craftChanged = () => {
       saveCraft(this.craft)
-      this.touch?.setLift(this.craft === 'helicopter')
+      this.touch?.setLift(!this.forestMode && this.craft === 'helicopter')
       this.syncArmed()
       wake()
       const armed = Boolean(
@@ -305,6 +466,28 @@ export class Controls {
       }
     }
     for (const input of this.weatherInputs) input.addEventListener('change', weatherChanged)
+    const forestWeather = initialForestWeather(new URLSearchParams(location.search))
+    for (const input of this.forestWeatherInputs) input.checked = input.value === forestWeather
+    for (const input of this.forestWeatherInputs) input.addEventListener('change', () => {
+      const mode = this.forestWeather
+      saveSetting(forestWeatherKey, 'forestWeather', mode)
+      wake()
+      const spec = forestWeatherSpecs[mode]
+      notify(`Cuaca hutan: ${spec.label} · ${spec.description}`, 2800)
+    })
+    const landVehicle = initialLandVehicle(new URLSearchParams(location.search))
+    for (const input of this.landVehicleInputs) input.checked = input.value === landVehicle
+    for (const input of this.landVehicleInputs) input.addEventListener('change', () => {
+      const next = this.landVehicle
+      saveSetting(landVehicleKey, 'vehicle', next)
+      wake()
+      this.syncArmed()
+      const spec = landVehicleSpecs[next]
+      notify(
+        `Kendaraan hutan: ${spec.name} · ${spec.armed ? 'bersenjata' : 'tak bersenjata'} · ${spec.maxSpeed} m/s`,
+        3000,
+      )
+    })
     for (const input of this.boatInputs) input.checked = input.value === boat
     const boatChanged = () => {
       const next = this.boat
@@ -341,7 +524,7 @@ export class Controls {
       new URLSearchParams(location.search).get('controls') === 'touch'
     ) {
       this.touch = touchControls(camera, () => sound.unlock(), wake, requestWinch)
-      this.touch.setLift(craft === 'helicopter')
+      this.touch.setLift(!this.forestMode && craft === 'helicopter')
       this.syncArmed()
     }
     const resetCamera = () => {
@@ -357,11 +540,24 @@ export class Controls {
       this.hidden = document.hidden
       clear()
       sound.pause(this.paused)
-      wake()
+      if (this.hidden) {
+        this.drawUntil = 0
+        notify('Game dijeda · tab tidak aktif', 0)
+      } else {
+        notify('')
+        wake()
+      }
     })
     window.addEventListener('blur', clear)
     window.addEventListener('resize', wake)
     window.addEventListener('keydown', (event) => {
+      if (this.startLocked) {
+        if (event.code === 'Enter' || event.code === 'Space') {
+          event.preventDefault()
+          startButton.click()
+        }
+        return
+      }
       if (this.suspended) return
       if (event.ctrlKey || event.metaKey || event.altKey) return
       const key = event.code
@@ -406,6 +602,7 @@ export class Controls {
       if (key !== 'KeyM' && key !== 'Escape' && key !== 'KeyE') sound.unlock()
       switch (key) {
         case 'KeyE':
+          if (this.forestMode) break
           this.encounterSwitch.checked = !this.encounters
           changed()
           break
@@ -414,12 +611,14 @@ export class Controls {
           autoFireChanged()
           break
         case 'KeyT': {
+          if (this.forestMode) break
           const next = this.craft === 'boat' ? 'helicopter' : 'boat'
           for (const input of this.craftInputs) input.checked = input.value === next
           craftChanged()
           break
         }
         case 'KeyG':
+          if (this.forestMode) break
           requestWinch()
           break
         case 'KeyH':
@@ -440,6 +639,7 @@ export class Controls {
           notify(sound.toggle() ? 'Suara aktif' : 'Suara mati')
           break
         case 'KeyL':
+          if (this.forestMode) break
           storm.enabled = !storm.enabled
           notify(storm.enabled ? 'Petir aktif' : 'Petir mati')
           break

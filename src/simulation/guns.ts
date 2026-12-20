@@ -1,8 +1,15 @@
-import { Vector3 } from 'three'
+import { Vector3, type Quaternion } from 'three'
 import { randomStream, TAU } from './math.ts'
-import type { Craft } from './craft.ts'
 import type { GunSpec } from './models.ts'
 import type { Sea } from '../ocean/spectrum.ts'
+
+/** Minimal carrier surface needed by the shared gun simulation. */
+export interface GunCarrier {
+  readonly attitude: Quaternion
+  readonly velocity?: Vector3
+  readonly course?: Vector3
+  local(out: Vector3, x: number, y: number, z: number): Vector3
+}
 
 export interface Tracer {
   x: number
@@ -16,6 +23,12 @@ export interface Tracer {
   width: number
   /** Ballistic damage used by hard targets. Light rounds score one point. */
   damage?: number
+  /** Water ricochet can happen only once. */
+  ricochets?: number
+  /** Seeded at firing time so skip behavior stays deterministic. */
+  ricochetRoll?: number
+  /** Set on a surface skip to attenuate the next streak. */
+  dim?: number
 }
 
 export interface SpentCasing {
@@ -66,7 +79,7 @@ export class Gun {
   /** Advance the trigger. Returns the number of rounds fired this tick. */
   update(
     dt: number,
-    craft: Craft,
+    craft: GunCarrier,
     trigger: boolean,
     out: Tracer[],
     casings?: SpentCasing[],
@@ -91,7 +104,7 @@ export class Gun {
     return fired
   }
 
-  private spawn(craft: Craft, out: Tracer[], casings?: SpentCasing[], aim?: ArrayLike<number>) {
+  private spawn(craft: GunCarrier, out: Tracer[], casings?: SpentCasing[], aim?: ArrayLike<number>) {
     const spec = this.spec
     craft.local(this.muzzle, spec.muzzle[0], spec.muzzle[1], spec.muzzle[2])
     const angle = this.rand() * TAU
@@ -126,6 +139,7 @@ export class Gun {
       life: spec.range / speed,
       width: spec.width,
       damage: 1 + Math.round(spec.tone * 3),
+      ricochetRoll: this.rand(),
     })
     if (casings) this.eject(craft, casings)
   }
@@ -133,7 +147,7 @@ export class Gun {
   // Brass leaves the ejection port with a small velocity relative to the
   // craft, while inheriting the craft's momentum. It therefore stays readable
   // beside a fast helicopter instead of instantly falling behind it.
-  private eject(craft: Craft, casings: SpentCasing[]) {
+  private eject(craft: GunCarrier, casings: SpentCasing[]) {
     const spec = this.spec.casing
     craft.local(this.casingPort, spec.port[0], spec.port[1], spec.port[2])
     const jitter = 0.9 + this.casingRand() * 0.2
@@ -176,9 +190,19 @@ export type TracerImpact = (
   vy: number,
   vz: number,
   width: number,
+  ricochet?: boolean,
 ) => void
 
-export type ThreatKind = 'shark' | 'pterosaur' | 'spinosaurus'
+export type ThreatKind =
+  | 'shark'
+  | 'pterosaur'
+  | 'spinosaurus'
+  | 'eel'
+  | 'wolf'
+  | 'bear'
+  | 'tiger'
+  | 'zombie'
+  | 'giant'
 
 /** A target volume that a tracer can strike during a frame. */
 export interface TracerTarget {
@@ -318,7 +342,26 @@ export function stepTracers(
     if (wetFraction >= 0) {
       const ix = oldX + (x - oldX) * wetFraction
       const iz = oldZ + (z - oldZ) * wetFraction
-      impact?.(ix, sea.height(ix, iz), iz, t.vx, t.vy, t.vz, t.width)
+      const waterY = sea.height(ix, iz)
+      const horizontalSpeed = Math.hypot(t.vx, t.vz)
+      const incidence = horizontalSpeed > 0.001 ? Math.abs(t.vy) / horizontalSpeed : Infinity
+      // Small-arms rounds occasionally skip off a glancing surface; steep
+      // impacts are absorbed. A ricochet sheds most energy and is one-shot.
+      if ((t.ricochets ?? 0) === 0 && incidence < 0.12 && t.width >= 0.08 && (t.ricochetRoll ?? 0) < 0.22) {
+        impact?.(ix, waterY, iz, t.vx, t.vy, t.vz, t.width * 1.35, true)
+        t.x = ix
+        t.y = waterY + 0.035
+        t.z = iz
+        t.vx *= 0.68
+        t.vy = Math.max(3.2, Math.abs(t.vy) * 0.7 + horizontalSpeed * 0.035)
+        t.vz *= 0.68
+        t.width *= 0.78
+        t.dim = 0.42
+        t.ricochets = 1
+        tracers[alive++] = t
+      } else {
+        impact?.(ix, waterY, iz, t.vx, t.vy, t.vz, t.width)
+      }
       continue
     }
     if (t.age >= t.life) continue

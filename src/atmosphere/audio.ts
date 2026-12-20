@@ -261,6 +261,41 @@ class Mixer {
     }
   }
 
+  // Forest threat cues: growl/snarl attacks, dull impacts and a heavier fall.
+  beast(kind: 'hit' | 'attack' | 'dead', pan = 0, size = 0.3) {
+    const when = this.context.currentTime
+    const panner = this.context.createStereoPanner()
+    panner.pan.setValueAtTime(clamp(pan, -1, 1), when)
+    panner.connect(this.master)
+    const bulk = clamp(size, 0, 1)
+    let remaining = 2
+    const release = () => {
+      remaining--
+      if (remaining === 0) panner.disconnect()
+    }
+    const low = 210 - 105 * bulk
+    if (kind === 'hit') {
+      this.hit(when, 0.19 + 0.1 * bulk, low, 0.1 + 0.06 * bulk, false, panner, release)
+      this.hit(when, 0.08, 880 - 320 * bulk, 0.045, true, panner, release)
+    } else if (kind === 'attack') {
+      this.hit(when, 0.26 + 0.16 * bulk, low * 0.55, 0.4 + 0.22 * bulk, false, panner, release)
+      this.hit(when + 0.05, 0.13 + 0.08 * bulk, 720 - 280 * bulk, 0.24, true, panner, release)
+    } else {
+      this.hit(when, 0.36 + 0.2 * bulk, low * 0.62, 0.46 + 0.24 * bulk, false, panner, release)
+      this.hit(when + 0.08, 0.17, 520 - 180 * bulk, 0.3, true, panner, release)
+    }
+  }
+
+  // Brief sharp skip sound, reserved for the rare shallow water ricochet.
+  ricochet(pan = 0, speed = 700) {
+    const when = this.context.currentTime
+    const panner = this.context.createStereoPanner()
+    panner.pan.setValueAtTime(clamp(pan, -1, 1), when)
+    panner.connect(this.master)
+    const pitch = 1250 + Math.min(900, Math.max(0, speed - 450) * 0.7)
+    this.hit(when, 0.16, pitch, 0.035, true, panner, () => panner.disconnect())
+  }
+
   // Deep, heavy water cues for the Spinosaurus charge, hit and death.
   spinosaurus(kind: 'hit' | 'attack' | 'dead', pan = 0) {
     const when = this.context.currentTime
@@ -477,6 +512,10 @@ export class StormAudio {
     if (this.paused && this.mix.context.state === 'running') void this.mix.context.suspend()
     if (!this.paused && this.mix.context.state !== 'running') void this.mix.context.resume()
   }
+  ricochet(pan = 0, speed = 700) {
+    if (!this.started || this.paused || this.muted) return
+    this.mix?.ricochet(pan, speed)
+  }
   fire(tone: number, shots = 1, interval = 0.1) {
     if (!this.started || this.paused || this.muted) return
     for (let i = 0; i < Math.min(4, shots); i++) this.mix?.shot(tone, i * interval)
@@ -492,6 +531,10 @@ export class StormAudio {
   spinosaurus(kind: 'hit' | 'attack' | 'dead', pan = 0) {
     if (!this.started || this.paused || this.muted) return
     this.mix?.spinosaurus(kind, pan)
+  }
+  beast(kind: 'hit' | 'attack' | 'dead', pan = 0, size = 0.3) {
+    if (!this.started || this.paused || this.muted) return
+    this.mix?.beast(kind, pan, size)
   }
   update(
     t: number,

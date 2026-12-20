@@ -9,6 +9,20 @@ const rough = {
   height: (x, z) => 4 * Math.sin(x * 0.05 + z * 0.03),
   surge: 1,
 }
+test('Vehicle damage accumulates from attacks and is capped at 100 percent', () => {
+  const heli = new Helicopter()
+  heli.deploy(0, 0, 0, 0, still, 18)
+  heli.hit(0.2)
+  assert.equal(heli.damage, 0.2)
+  heli.hit(0.9)
+  assert.equal(heli.damage, 1)
+
+  const vessel = new Vessel()
+  vessel.hit(0.22)
+  vessel.hit(0.18)
+  assert.equal(vessel.damage, 0.4)
+})
+
 test('With no input the helicopter hovers: altitude and position hold', () => {
   const heli = new Helicopter()
   heli.deploy(0, 0, 0, 0, still, 18)
@@ -28,6 +42,16 @@ test('Full stick reaches cruise speed with the nose down; reverse is slower', ()
   for (let i = 0; i < 60 * 30; i++) heli.step(1 / 60, still, { thrust: -1, turn: 0 })
   assert.ok(heli.speed < 0 && heli.speed > -flight.reverse - 0.1)
   assert.ok(heli.pitch > 0)
+})
+
+test('A predator hit creates visible attitude damage that gradually settles', () => {
+  const heli = new Helicopter()
+  heli.deploy(0, 0, 0, 0, still, 18)
+  heli.hit(0.3)
+  for (let i = 0; i < 60; i++) heli.step(1 / 60, still, { thrust: 0, turn: 0 })
+  assert.ok(Math.abs(heli.roll) > 0.03 || Math.abs(heli.pitch) > 0.03)
+  for (let i = 0; i < 60 * 30; i++) heli.step(1 / 60, still, { thrust: 0, turn: 0 })
+  assert.ok(Math.abs(heli.roll) < 0.08 && Math.abs(heli.pitch) < 0.08)
 })
 
 test('Right turn increases heading and banks to starboard', () => {

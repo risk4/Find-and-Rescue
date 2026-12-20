@@ -4,6 +4,7 @@ import { KNOTS, total, type Event, type Hint, type Rescue } from './rescue.ts'
 import type { SharkEvent } from './sharks.ts'
 import type { PterosaurEvent } from './pterosaurs.ts'
 import type { SpinosaurusEvent } from './spinosauruses.ts'
+import type { EelEvent } from './eels.ts'
 
 const hints: Record<Hint, [string, string]> = {
   offRoute: ['Anda menjauh dari korban', 'Putar mengikuti panah oranye di bagian atas layar menuju korban terdekat.'],
@@ -18,13 +19,13 @@ const help: Record<CraftKind, string[]> = {
     '<b>W / S</b> Percepat atau perlambat · <b>A / D</b> Belok',
     'Dekati korban dengan <b>pelan</b> (di bawah ±17 kn) sampai jaraknya kurang dari 16 m.',
     'Model tempur <b>RB-S III</b>: tahan <b>Q</b> atau tombol <b>Tembak</b> untuk menembak senapan mesin ke arah haluan. Tembak otomatis (tombol <b>V</b> atau Setelan) membidik hiu, pterosaurus, dan spinosaurus yang mengancam; menahan Q tetap menembak manual.',
-    '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> terbang dan menukik ke korban atau kendaraan, dan <b>Spinosaurus</b> berenang menuju korban atau perahu. Tembak ancaman dari model tempur; mendekat ke korban juga membuat hiu mundur.',
+    '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> menukik ke korban atau kendaraan, <b>Spinosaurus</b> menyerang korban atau perahu, dan <b>Belut raksasa</b> menyerang kendaraan saja. Ancaman bisa bertambah jika misi berlarut; mode kesulitan dapat diubah lewat Setelan. Tembak dari model tempur atau dekati korban agar hiu mundur.',
   ],
   helicopter: [
     '<b>W / S</b> Maju atau mundur · <b>A / D</b> Belok · <b>Shift</b> Naik · <b>C</b> Turun',
     'Melayang di atas korban, tekan <b>G</b> untuk menurunkan keranjang ke air dan tahan sampai korban masuk keranjang; derek naik sendiri setelah korban terambil.',
     'Model tempur <b>MH-60R/CG</b>, <b>Apache</b>, dan <b>Ka-52</b>: tahan <b>Q</b> atau tombol <b>Tembak</b> untuk menembak senapan mesin ke arah haluan. Tembak otomatis (tombol <b>V</b> atau Setelan) membidik hiu, pterosaurus, dan spinosaurus yang mengancam; menahan Q tetap menembak manual.',
-    '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> terbang dan menukik ke korban atau helikopter, dan <b>Spinosaurus</b> berenang menuju korban atau perahu. Turunlah rendah lalu tembak ancaman dari model tempur; mendekat ke korban juga membuat hiu mundur.',
+    '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> menukik ke korban atau helikopter, <b>Spinosaurus</b> menyerang korban atau perahu, dan <b>Belut raksasa</b> menyerang kendaraan saja. Ancaman bertambah jika misi berlarut; pilih tingkat kesulitan di Setelan. Tembak dari model tempur atau dekati korban agar hiu mundur.',
   ],
 }
 
@@ -32,6 +33,7 @@ export interface ThreatCounts {
   sharks: number
   pterosaurs: number
   spinosaurus: number
+  eels: number
 }
 
 export interface MissionSummary {
@@ -78,7 +80,7 @@ export function canRestoreFocus(opener: FocusRestoreTarget | null) {
   )
 }
 
-type HudEvent = Event | SharkEvent | PterosaurEvent | SpinosaurusEvent
+type HudEvent = Event | SharkEvent | PterosaurEvent | SpinosaurusEvent | EelEvent
 
 // The mission read-out, the guidance tooltips, the help panel and the
 // end-of-mission summary dialog.
@@ -351,6 +353,7 @@ export class Hud {
         )
       else if ('pterosaur' in e) this.pterosaurEvent(e)
       else if ('spinosaurus' in e) this.spinosaurusEvent(e)
+      else if ('eel' in e) this.eelEvent(e)
       else if ('shark' in e) this.sharkEvent(e)
     }
   }
@@ -435,6 +438,26 @@ export class Hud {
     }
   }
 
+  private eelEvent(e: EelEvent) {
+    if (e.type === 'wounded') return
+    const name = this.creatureName
+    if (e.type === 'threat') {
+      this.say('warn', `${name} mendekati kendaraan!`, this.armed && this.auto
+        ? 'Senapan membidik otomatis. Torpedo juga akan menyerang; segera menjauh dari jalurnya.'
+        : 'Ancaman ini hanya menyerang kendaraan. Menjauh atau gunakan model tempur untuk menembaknya.', 8000, true)
+    } else if (e.type === 'attack') {
+      this.say('warn', `${name} menyerang kendaraan!`, 'Kendaraan mengalami kerusakan. Menjauh atau balas dengan senapan dan torpedo.', 7000, true)
+    } else if (e.type === 'killed') {
+      this.say('good', `${name} dikalahkan`, 'Ancaman laut raksasa telah dihentikan.', 6000)
+    }
+  }
+
+  private get creatureName() {
+    return document.querySelector<HTMLInputElement>('input[name="creature-style"]:checked')?.value === 'realistic'
+      ? 'Belut moray raksasa'
+      : 'Belut leviathan'
+  }
+
   private sharkEvent(e: SharkEvent) {
     if (e.type === 'wounded') return
     if (e.type === 'threat')
@@ -480,13 +503,15 @@ export class Hud {
     const sharkCount = typeof counts === 'number' ? counts : counts.sharks
     const pterosaurCount = typeof counts === 'number' ? 0 : counts.pterosaurs
     const spinosaurusCount = typeof counts === 'number' ? 0 : counts.spinosaurus
-    const activeThreats = sharkCount + pterosaurCount + spinosaurusCount
+    const eelCount = typeof counts === 'number' ? 0 : counts.eels ?? 0
+    const activeThreats = sharkCount + pterosaurCount + spinosaurusCount + eelCount
     const threats = activeThreats + rescue.lost
     this.threat.hidden = threats === 0
     const labels: string[] = []
     if (sharkCount) labels.push(`${sharkCount} hiu`)
     if (pterosaurCount) labels.push(`${pterosaurCount} pterosaurus`)
     if (spinosaurusCount) labels.push(`${spinosaurusCount} spinosaurus`)
+    if (eelCount) labels.push(`${eelCount} belut raksasa`)
     const threatText = labels.length ? labels.join(' · ') : '0 hiu'
     this.threatValue.textContent = rescue.lost
       ? `${threatText} · ${rescue.lost} hilang`

@@ -1,4 +1,6 @@
 import { randomStream, TAU } from '../simulation/math.ts'
+import type { CraftKind } from '../simulation/craft.ts'
+import type { Difficulty } from './difficulty.ts'
 
 export const KNOTS = 1.94384
 export const total = 5
@@ -58,14 +60,23 @@ export class Rescue {
   private readonly lastHint = new Map<Hint, number>()
   private clock = 0
 
-  constructor(seed: number, originX: number, originZ: number) {
+  constructor(
+    seed: number,
+    originX: number,
+    originZ: number,
+    craft: CraftKind = 'boat',
+    difficulty: Difficulty = 'standard',
+  ) {
     this.base = { x: originX, z: originZ }
     const rand = randomStream(seed)
+    const spread = craft === 'helicopter'
+      ? difficulty === 'relaxed' ? 1.25 : difficulty === 'extreme' ? 1.8 : 1.5
+      : difficulty === 'relaxed' ? 0.9 : difficulty === 'extreme' ? 1.2 : 1
     const base = rand() * TAU
     for (let i = 0; i < total; i++) {
       const a = base + (i * TAU) / total + (rand() - 0.5) * 0.7
       // The first survivor is close so the player learns the compass quickly.
-      const r = i === 0 ? 110 + rand() * 40 : 220 + rand() * 480
+      const r = i === 0 ? 110 + rand() * 40 : (220 + rand() * 480) * spread
       const drift = 0.25 + rand() * 0.35
       const d = a + 2.2 + (rand() - 0.5)
       this.victims.push({

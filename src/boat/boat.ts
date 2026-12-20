@@ -1,7 +1,7 @@
 import { fittings } from './details.ts'
 import { hullShadows } from './shadows.ts'
 import shadows from './shadow.glsl?raw'
-import { Group, Matrix3, Mesh, ShaderMaterial, type WebGLRenderer } from 'three'
+import { CanvasTexture, DoubleSide, Group, Matrix3, Mesh, MeshBasicMaterial, PlaneGeometry, ShaderMaterial, type WebGLRenderer } from 'three'
 import type { Vessel } from '../simulation/vessel.ts'
 import type { World } from '../render/world.ts'
 import common from '../render/common.glsl?raw'
@@ -44,6 +44,34 @@ export function makeBoat(world: World, model: BoatModelId = 'rescue') {
   })
   const group = new Group()
   const cabinMesh = new Mesh(geometry, material)
+  const decals: Mesh[] = []
+  let decalTexture: CanvasTexture | undefined
+  if (model === 'rbs3') {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1024
+    canvas.height = 256
+    const ctx = canvas.getContext('2d')!
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    ctx.font = 'bold 112px Arial, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.lineWidth = 12
+    ctx.strokeStyle = '#15212b'
+    ctx.strokeText('Azzam Rescue Team', 512, 128)
+    ctx.fillStyle = '#ffffff'
+    ctx.fillText('Azzam Rescue Team', 512, 128)
+    decalTexture = new CanvasTexture(canvas)
+    for (const side of [-1, 1]) {
+      const decal = new Mesh(
+        new PlaneGeometry(2.6, 0.65),
+        new MeshBasicMaterial({ map: decalTexture, transparent: true, side: DoubleSide, depthWrite: false }),
+      )
+      decal.position.set(side * 1.26, 1.55, 0.35)
+      decal.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2
+      group.add(decal)
+      decals.push(decal)
+    }
+  }
   const radar = new Mesh(rotatingRadar(), material)
   if (model === 'rescue') radar.position.set(0, 6.98, 1.054)
   else radar.position.set(0, 2.56, 0.3)
@@ -58,6 +86,13 @@ export function makeBoat(world: World, model: BoatModelId = 'rescue') {
   group.add(cabinMesh, radar, ...wipers)
   return {
     group,
+    dispose() {
+      for (const decal of decals) {
+        decal.geometry.dispose()
+        ;(decal.material as MeshBasicMaterial).dispose()
+      }
+      decalTexture?.dispose()
+    },
     update(vessel: Vessel, t: number, renderer: WebGLRenderer) {
       lighting.render(renderer, world, vessel)
       group.position.copy(vessel.position)

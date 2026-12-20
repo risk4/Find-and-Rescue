@@ -33,6 +33,7 @@ import {
 } from '../src/rescue/autofire.ts'
 import { stepTracers } from '../src/simulation/guns.ts'
 import { formatMissionTime } from '../src/rescue/hud.ts'
+import { difficultySettings } from '../src/rescue/difficulty.ts'
 
 const sea = { height: () => 0 }
 
@@ -123,7 +124,10 @@ test('Pterosaurs roam, dive at victims and craft, strike, and can be shot down',
   assert.ok(gunTarget.targets.length > 0)
   const wounded = gunTarget.hit(0, 1)
   assert.equal(wounded.type, 'wounded')
-  assert.equal(gunTarget.pterosaurs[0].health, 1)
+  assert.equal(gunTarget.pterosaurs[0].health, 4)
+  assert.equal(gunTarget.hit(0, 1).type, 'wounded')
+  assert.equal(gunTarget.hit(0, 1).type, 'wounded')
+  assert.equal(gunTarget.hit(0, 1).type, 'wounded')
   const killed = gunTarget.hit(0, 1)
   assert.equal(killed.type, 'killed')
   assert.equal(gunTarget.pterosaurs[0].state, 'falling')
@@ -197,6 +201,14 @@ test('Pterosaur airspeed builds gradually and trades height for speed', () => {
   dive.update(1 / 30, { kind: 'boat', x: 0, z: 0 }, sea)
   assert.ok(climb.pterosaurs[0].speed < 11, 'climbing bleeds airspeed')
   assert.ok(dive.pterosaurs[0].speed > 11, 'diving adds airspeed')
+})
+
+test('difficulty presets provide distinct bounded predator escalation', () => {
+  assert.ok(difficultySettings.extreme.sharkInterval < difficultySettings.standard.sharkInterval)
+  assert.ok(difficultySettings.extreme.pterosaurInterval < difficultySettings.standard.pterosaurInterval)
+  assert.ok(difficultySettings.extreme.spinosaurusInterval < difficultySettings.standard.spinosaurusInterval)
+  assert.ok(difficultySettings.relaxed.predatorDamage < difficultySettings.standard.predatorDamage)
+  assert.ok(difficultySettings.extreme.predatorDamage > difficultySettings.standard.predatorDamage)
 })
 
 test('Pterosaur threat counts only cover dive and strike states', () => {
@@ -318,8 +330,9 @@ test('Spinosauruses swim at victims and boats, charge, strike, and can be shot d
   armoured.update(1 / 30, { kind: 'boat', x: 0, z: 0 }, sea)
   assert.ok(armoured.targets.length > 0)
   assert.equal(armoured.hit(0, 2).type, 'wounded')
-  assert.equal(armoured.spinosauruses[0].health, 3)
-  const killed = armoured.hit(0, 3)
+  assert.equal(armoured.spinosauruses[0].health, 8)
+  for (let i = 0; i < 3; i++) assert.equal(armoured.hit(0, 2).type, 'wounded')
+  const killed = armoured.hit(0, 2)
   assert.equal(killed.type, 'killed')
   assert.equal(armoured.spinosauruses[0].state, 'dead')
   assert.equal(armoured.targets.length, 0)
@@ -466,15 +479,20 @@ test('Summary, restart and predator UI copy stay present in the Indonesian shell
     'summary-verdict',
     'summary-resume',
     'summary-restart',
+    'start-screen',
+    'start-title',
+    'start-button',
   ]) {
     assert.ok(html.includes(`id="${id}"`), `missing summary element #${id}`)
   }
   assert.ok(html.includes('aria-modal="true"'))
   assert.ok(html.includes('Lanjutkan'))
   assert.ok(html.includes('Main lagi'))
+  assert.ok(html.includes('Mulai'))
   assert.ok(html.includes('Ringkasan misi'))
   assert.ok(html.includes('hiu, pterosaurus, dan spinosaurus'))
   assert.ok(html.includes('pterosaurus') && html.includes('spinosaurus'))
+  assert.ok(html.includes('Tingkat kesulitan') && html.includes('Ekstrem'))
   assert.ok(!/underwater|menyeret|ke bawah/i.test(html))
 
   const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
@@ -484,6 +502,7 @@ test('Summary, restart and predator UI copy stay present in the Indonesian shell
   assert.match(main, /hud\.showSummary\(/)
   assert.match(main, /controls\.setSuspended\(true\)/)
   assert.match(main, /function restartGame\(/)
+  assert.match(main, /controls\.requireStart\(\)/)
   assert.match(main, /run\+\+/)
   assert.match(main, /missionSeed\(0x6a09e667\)/)
   assert.match(main, /missionSeed\(0xbb67ae85\)/)

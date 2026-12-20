@@ -90,7 +90,8 @@ export class Tracers {
         t.z - this.dir.z * length * 0.5,
       )
       this.dummy.quaternion.setFromUnitVectors(zAxis, this.dir)
-      this.dummy.scale.set(t.width, t.width, length)
+      const brightness = t.dim ?? 1
+      this.dummy.scale.set(t.width * brightness, t.width * brightness, length * brightness)
       this.dummy.updateMatrix()
       this.streaks.setMatrixAt(i, this.dummy.matrix)
     }

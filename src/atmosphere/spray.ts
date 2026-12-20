@@ -187,6 +187,10 @@ export class Spray {
 
   // A bullet hitting the sea throws a compact plume and a fan of droplets.
   // `time` is the simulation clock used by the spray shaders for particle age.
+  rescueBurst(x: number, y: number, z: number, time: number) {
+    for (let i = 0; i < 3; i++) this.splash(x + (i - 1) * 0.45, y, z, time + i * 0.01, 0.32)
+  }
+
   splash(x: number, y: number, z: number, time: number, width = 0.09) {
     const rand = this.random
     const power = clamp(width / 0.11, 0.55, 1.7)

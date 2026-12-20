@@ -1,5 +1,14 @@
 import { pickTarget, type AimEntity } from './rescue/autofire'
-import { Mesh, Scene, Vector3, WebGLRenderer, type Group, type Material } from 'three'
+import {
+  ACESFilmicToneMapping,
+  Mesh,
+  PCFSoftShadowMap,
+  Scene,
+  Vector3,
+  WebGLRenderer,
+  type Group,
+  type Material,
+} from 'three'
 import { StormAudio } from './atmosphere/audio.ts'
 import { Lightning } from './atmosphere/lightning.ts'
 import { rain } from './atmosphere/rain.ts'
@@ -7,7 +16,8 @@ import { makeSky } from './atmosphere/sky.ts'
 import { Spray } from './atmosphere/spray.ts'
 import { homeAltitude, steerHome } from './rescue/base.ts'
 import { makeBase } from './rescue/base-view.ts'
-import { Hud } from './rescue/hud.ts'
+import { Hud, type MissionSummary } from './rescue/hud.ts'
+import { difficultySettings } from './rescue/difficulty.ts'
 import { KNOTS, pace, Rescue } from './rescue/rescue.ts'
 import { Sharks } from './rescue/sharks.ts'
 import { makeSharks } from './rescue/shark-view.ts'
@@ -15,6 +25,8 @@ import { Pterosaurs } from './rescue/pterosaurs.ts'
 import { makePterosaurs } from './rescue/pterosaur-view.ts'
 import { Spinosauruses } from './rescue/spinosauruses.ts'
 import { makeSpinosauruses } from './rescue/spinosaurus-view.ts'
+import { Eels } from './rescue/eels.ts'
+import { makeEels } from './rescue/eel-view.ts'
 import { makeVictims } from './rescue/victims.ts'
 import { makeBoat } from './boat/boat.ts'
 import { makeHelicopter } from './helicopter/helicopter.ts'
@@ -23,6 +35,23 @@ import { Ocean } from './ocean/grid.ts'
 import { Casings } from './render/casings.ts'
 import { Lens } from './render/post.ts'
 import { Tracers } from './render/tracers.ts'
+import { TorpedoView } from './render/torpedoes.ts'
+import { DamageSmoke } from './render/damage-smoke.ts'
+import { ForestHud } from './forest/hud.ts'
+import { makeForest } from './render/forest.ts'
+import { makeForestThreatView } from './render/forest-threats.ts'
+import { makeLandVehicle } from './render/land-vehicle.ts'
+import { LandVehicle, type LandVehicleModel } from './simulation/land-vehicle.ts'
+import { initialEnvironment } from './simulation/environment.ts'
+import { ForestWeather } from './simulation/forest-weather.ts'
+import {
+  ForestThreats,
+  forestBounds,
+  forestMissionSeconds,
+  forestThreatSpecs,
+} from './simulation/forest-threats.ts'
+import { Torpedoes } from './simulation/torpedoes.ts'
+import { groundHeight } from './simulation/terrain.ts'
 import { loadMaps, placeHelicopterLights, placeLights, worldUniforms } from './render/world.ts'
 import { Chase } from './simulation/camera.ts'
 import {
@@ -31,8 +60,11 @@ import {
   initialCraft,
   initialAutoFire,
   initialEncounters,
+  initialForestWeather,
   initialHeli,
+  initialLandVehicle,
   initialWeather,
+  initialDifficulty,
   notify,
 } from './simulation/controls.ts'
 import type { Craft, CraftKind } from './simulation/craft.ts'
@@ -91,6 +123,35 @@ async function launch() {
   const ocean = new Ocean(renderer, world, hdr, compact)
   const depth = new Depth(world, hdr, compact)
   const options = new URLSearchParams(location.search)
+  const environment = initialEnvironment(options)
+  const forest = environment === 'forest' ? makeForest(0x51f0e57, compact) : null
+  let landVehicle = environment === 'forest' ? new LandVehicle(initialLandVehicle(options)) : null
+  let landView = landVehicle ? makeLandVehicle(landVehicle.model) : null
+  const forestGround = { height: groundHeight }
+  const forestWeather = environment === 'forest' ? new ForestWeather(initialForestWeather(options)) : null
+  const forestThreats =
+    environment === 'forest'
+      ? new ForestThreats(
+          0x2f6e2b1d,
+          difficultySettings[initialDifficulty(options)].predatorDamage,
+        )
+      : null
+  const forestThreatView = environment === 'forest' ? makeForestThreatView() : null
+  if (forest) {
+    renderer.shadowMap.enabled = true
+    renderer.shadowMap.type = PCFSoftShadowMap
+    renderer.toneMapping = ACESFilmicToneMapping
+    renderer.toneMappingExposure = 1.05
+  }
+  const prepareLandView = (view: ReturnType<typeof makeLandVehicle>) => {
+    view.group.traverse((node) => {
+      if (node instanceof Mesh) {
+        node.castShadow = true
+        node.receiveShadow = true
+      }
+    })
+  }
+  if (landView) prepareLandView(landView)
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   const flashes = !reduced && options.get('lightning') !== 'off'
   const seed = crypto.getRandomValues(new Uint32Array(1))[0]
@@ -129,30 +190,54 @@ async function launch() {
     startBoat,
     startHeli,
     initialAutoFire(options),
+    initialDifficulty(options),
   )
   const effects = new Tracers()
+  const torpedoes = new Torpedoes()
+  const torpedoView = new TorpedoView()
+  const damageSmoke = new DamageSmoke()
   const spentCasings = new Casings()
-  const hud = new Hud({
-    resume: () => {
-      controls.setSuspended(false)
-      canvas.focus({ preventScroll: true })
-    },
-    restart: () => restartGame(),
-  })
+  const forestHud = forest ? new ForestHud({ restart: () => restartForest() }) : null
+  const hud = forest
+    ? null
+    : new Hud({
+        resume: () => {
+          controls.setSuspended(false)
+          canvas.focus({ preventScroll: true })
+        },
+        restart: () => restartGame(),
+      })
   const scene = new Scene()
-  scene.add(
-    makeSky(world),
-    ocean.mesh,
-    boat.group,
-    copter.object,
-    spray.group,
-    storm.mesh,
-    rain(world, compact),
-    effects.group,
-    spentCasings.group,
-  )
+  if (forest) {
+    scene.add(forest.group, ...(landView ? [landView.group] : []))
+    if (forestThreatView) scene.add(forestThreatView.group)
+    scene.add(effects.group, spentCasings.group, damageSmoke.group)
+  } else {
+    scene.add(
+      makeSky(world),
+      ocean.mesh,
+      boat.group,
+      copter.object,
+      spray.group,
+      storm.mesh,
+      rain(world, compact),
+      effects.group,
+      torpedoView.group,
+      damageSmoke.group,
+      spentCasings.group,
+    )
+  }
   function applyWeather() {
     const w = weather.current
+    if (forest) {
+      scene.background = forest.background
+      scene.fog = forest.fog
+      world.uClear.value = 1
+      world.uRain.value = 0
+      world.uStorm.value = 0
+      storm.setActivity(0, 0)
+      return
+    }
     ocean.sea.setWeather(w)
     world.uClear.value = w.clear
     world.uRain.value = w.rain
@@ -175,14 +260,21 @@ async function launch() {
   // Enter the scene already under way. Integrate the actual hull and spray
   // through the preceding trough so there is no burst of particles at startup.
   vessel.position.set(-57, 0, -9.12)
-  events.update(0, vessel.position)
-  for (let i = 6; i > 0; i--) ocean.sea.update(startTime - 0.6 - i * 0.18, 0.18)
-  for (let i = 11; i >= 0; i--) {
-    const t = startTime - i * 0.05
-    ocean.sea.update(t, 0.05)
-    vessel.step(0.05, ocean.sea, controls.helm)
-    camera.update(vessel, ocean.sea, 0.05)
-    spray.update(vessel, ocean.sea, camera.camera.position, t, 0.05)
+  if (landVehicle) landVehicle.position.set(0, 0, 0)
+  if (forest) {
+    // The forest camera starts fresh at the vehicle instead of inheriting the
+    // sea pre-roll's camera tracking and lift.
+    camera.restart()
+  } else {
+    events.update(0, vessel.position)
+    for (let i = 6; i > 0; i--) ocean.sea.update(startTime - 0.6 - i * 0.18, 0.18)
+    for (let i = 11; i >= 0; i--) {
+      const t = startTime - i * 0.05
+      ocean.sea.update(t, 0.05)
+      vessel.step(0.05, ocean.sea, controls.helm)
+      camera.update(vessel, ocean.sea, 0.05)
+      spray.update(vessel, ocean.sea, camera.camera.position, t, 0.05)
+    }
   }
   // Hand the player over between boat and helicopter at the same spot on the sea.
   let craft: CraftKind = 'boat'
@@ -192,12 +284,22 @@ async function launch() {
   let gun: Gun | null = null
   let fireHeld = false
   const autoMuzzle = new Vector3()
+  let forestGun: Gun | null = null
+  let forestGunHeld = false
+  let forestTime = 0
+  let forestKills = 0
+  let forestSummaryShown = false
+  let forestCriticalNotified = false
   function resetGuns() {
     // Tracers and casings live in world space. Keep them in flight while the
     // player swaps craft or changes model; only the weapon cadence is reset.
     gun = active.spec.gun ? new Gun(active.spec.gun) : null
-    hud.setArmed(!!gun)
+    hud?.setArmed(!!gun)
     fireHeld = false
+  }
+  function resetForestGun() {
+    forestGun = landVehicle?.gun ? new Gun(landVehicle.gun) : null
+    forestGunHeld = false
   }
   function swap(next: CraftKind) {
     if (next === craft) return
@@ -217,8 +319,10 @@ async function launch() {
     spray.resetSurface()
     resetGuns()
   }
-  swap(controls.craft)
-  resetGuns()
+  if (!forest) {
+    swap(controls.craft)
+    resetGuns()
+  } else if (landVehicle) resetForestGun()
 
   function disposeGroup(root: Group) {
     const materials = new Set<Material>()
@@ -241,6 +345,7 @@ async function launch() {
     const wasActive = active === old
     const wasVisible = boat.group.visible
     scene.remove(boat.group)
+    boat.dispose?.()
     disposeGroup(boat.group)
     const nextBoat = makeBoat(world, next)
     scene.add(nextBoat.group)
@@ -274,6 +379,7 @@ async function launch() {
       nextHeli.tailAngle = old.tailAngle
     }
     scene.remove(copter.object)
+    copter.dispose?.()
     disposeGroup(copter.object)
     const nextCopter = makeHelicopter(world, next)
     scene.add(nextCopter.object)
@@ -287,10 +393,30 @@ async function launch() {
     spray.resetSurface()
   }
 
+  function replaceLandVehicle(next: LandVehicleModel) {
+    if (!landVehicle || !landView || next === landVehicle.model) return
+    const old = landVehicle
+    scene.remove(landView.group)
+    disposeGroup(landView.group)
+    const replacement = new LandVehicle(next)
+    replacement.position.copy(old.position)
+    replacement.heading = old.heading
+    replacement.speed = old.speed
+    replacement.throttle = old.throttle
+    replacement.damage = old.damage
+    replacement.attitude.copy(old.attitude)
+    replacement.velocity.copy(old.velocity)
+    landVehicle = replacement
+    landView = makeLandVehicle(next)
+    prepareLandView(landView)
+    scene.add(landView.group)
+    resetForestGun()
+  }
+
   // The rescue base stays at the origin where the player starts.
   const base = { x: vessel.position.x, z: vessel.position.z }
-  const baseView = makeBase(world, base)
-  scene.add(baseView.group)
+  const baseView = forest ? null : makeBase(world, base)
+  if (baseView) scene.add(baseView.group)
 
   let run = 0
   let rescue!: Rescue
@@ -301,6 +427,8 @@ async function launch() {
   let pterosaurView!: ReturnType<typeof makePterosaurs>
   let spinosauruses!: Spinosauruses
   let spinosaurusView!: ReturnType<typeof makeSpinosauruses>
+  let eels!: Eels
+  let eelView!: ReturnType<typeof makeEels>
   let missionTime = 0
   let kills = 0
   let summaryShown = false
@@ -310,38 +438,43 @@ async function launch() {
   let winchRaised = false
   let basketWet = false
   let blockedHint = -99
+  let boundaryNotice = 0
 
   function missionSeed(salt: number) {
     return (seed ^ salt ^ Math.imul(run + 1, 0x9e3779b9)) >>> 0
   }
 
   function startMission() {
-    rescue = new Rescue(missionSeed(0x51ed270b), base.x, base.z)
+    const difficulty = controls.difficulty
+    if (forest) return
+    rescue = new Rescue(missionSeed(0x51ed270b), base.x, base.z, craft, difficulty)
     victimView = makeVictims(world, rescue)
-    sharks = new Sharks(missionSeed(0x2f6e2b1d), rescue.victims)
+    sharks = new Sharks(missionSeed(0x2f6e2b1d), rescue.victims, difficulty)
     sharkView = makeSharks(world, sharks)
-    pterosaurs = new Pterosaurs(missionSeed(0x6a09e667), rescue.victims)
+    pterosaurs = new Pterosaurs(missionSeed(0x6a09e667), rescue.victims, 3, difficulty)
     pterosaurView = makePterosaurs(world, pterosaurs)
-    spinosauruses = new Spinosauruses(missionSeed(0xbb67ae85), rescue.victims)
+    spinosauruses = new Spinosauruses(missionSeed(0xbb67ae85), rescue.victims, 2, difficulty)
     spinosaurusView = makeSpinosauruses(world, spinosauruses)
+    eels = new Eels(missionSeed(0x3c6ef372), 1, controls.creatureStyle)
+    eelView = makeEels(world, eels)
     scene.add(
       victimView.group,
       sharkView.group,
       pterosaurView.group,
       spinosaurusView.group,
+      eelView.group,
     )
   }
 
   function clearMissionViews() {
-    for (const view of [victimView, sharkView, pterosaurView, spinosaurusView]) {
+    for (const view of [victimView, sharkView, pterosaurView, spinosaurusView, eelView]) {
       scene.remove(view.group)
       disposeGroup(view.group)
     }
   }
 
   function restartGame() {
-    hud.closeSummary(false)
-    controls.setSuspended(false)
+    hud!.closeSummary(false)
     controls.clearInput()
     run++
     clearMissionViews()
@@ -362,19 +495,62 @@ async function launch() {
     spray.resetSurface()
     tracers.splice(0, tracers.length)
     casings.splice(0, casings.length)
+    torpedoes.shots.length = 0
+    torpedoes.cooldown = 0
+    torpedoView.update(torpedoes.shots)
     resetGuns()
-    hud.reset()
-    notify('Misi baru dimulai · selamatkan 5 korban dari ancaman laut dan udara', 3000)
-    canvas.focus({ preventScroll: true })
+    hud!.reset()
+    controls.requireStart()
+    notify('Misi siap · tekan Mulai untuk memulai', 3000)
   }
 
-  startMission()
+  function restartForest() {
+    if (!landVehicle || !landView || !forestThreats || !forestThreatView) return
+    forestHud?.reset()
+    controls.clearInput()
+    scene.remove(landView.group)
+    disposeGroup(landView.group)
+    const model = controls.landVehicle
+    const replacement = new LandVehicle(model)
+    replacement.position.set(0, 0, 0)
+    replacement.position.y = groundHeight(0, 0)
+    landVehicle = replacement
+    landView = makeLandVehicle(model)
+    prepareLandView(landView)
+    scene.add(landView.group)
+    forestThreats.reset(difficultySettings[controls.difficulty].predatorDamage)
+    forestThreatView.clear()
+    forestTime = 0
+    forestKills = 0
+    forestSummaryShown = false
+    forestCriticalNotified = false
+    blockedHint = -99
+    boundaryNotice = 0
+    tracers.splice(0, tracers.length)
+    casings.splice(0, casings.length)
+    effects.update(tracers, 0)
+    spentCasings.update(casings)
+    resetForestGun()
+    camera.restart()
+    forestHud?.update({
+      remaining: forestMissionSeconds,
+      vehicle: replacement.spec.name,
+      integrity: 0,
+      threats: 0,
+      kills: 0,
+    })
+    controls.requireStart()
+    notify('Eksplorasi hutan siap · tekan Mulai untuk memulai', 3000)
+  }
+
+  if (!forest) startMission()
+  controls.requireStart()
 
   const targetList: TracerTarget[] = []
   const threatList: AimEntity[] = []
   function gatherTargets() {
     targetList.length = 0
-    targetList.push(...sharks.targets, ...pterosaurs.targets, ...spinosauruses.targets)
+    targetList.push(...sharks.targets, ...pterosaurs.targets, ...spinosauruses.targets, ...eels.targets)
     return targetList
   }
   function gatherThreats() {
@@ -383,8 +559,14 @@ async function launch() {
       ...sharks.sharks,
       ...pterosaurs.pterosaurs,
       ...spinosauruses.spinosauruses,
+      ...eels.eels,
     )
     return threatList
+  }
+
+  function showSeaSummary(stats: MissionSummary) {
+    if (!hud) return
+    hud.showSummary(stats)
   }
 
   function tick(ms: number) {
@@ -393,6 +575,158 @@ async function launch() {
     last = ms
     if (first || controls.needsDraw) {
       const dt = controls.paused ? 0 : delta
+      if (landVehicle && landView) {
+        if (dt > 0 && controls.landVehicle !== landVehicle.model) replaceLandVehicle(controls.landVehicle)
+        if (forestWeather) {
+          if (controls.forestWeather !== forestWeather.mode) {
+            forestWeather.setMode(controls.forestWeather, dt === 0)
+          }
+          if (dt > 0) forestWeather.update(dt)
+          forest?.setWeather(forestWeather.current)
+          renderer.toneMappingExposure = forestWeather.current.exposure
+        }
+        forestHud?.update({
+          remaining: Math.max(0, forestMissionSeconds - forestTime),
+          vehicle: landVehicle.spec.name,
+          integrity: landVehicle.damage,
+          threats: forestThreats?.count ?? 0,
+          kills: forestKills,
+        })
+        if (dt > 0) {
+          time += dt
+          world.uTime.value = time
+          landVehicle.step(dt, controls.sample())
+          landVehicle.position.y = groundHeight(landVehicle.position.x, landVehicle.position.z)
+          let limited = false
+          if (Math.abs(landVehicle.position.x) > forestBounds.x) {
+            landVehicle.position.x = Math.sign(landVehicle.position.x) * forestBounds.x
+            limited = true
+          }
+          if (Math.abs(landVehicle.position.z) > forestBounds.z) {
+            landVehicle.position.z = Math.sign(landVehicle.position.z) * forestBounds.z
+            limited = true
+          }
+          if (limited) {
+            landVehicle.speed *= 0.5
+            if (time > boundaryNotice) {
+              boundaryNotice = time + 4
+              notify('Batas area hutan · kembali ke jalan')
+            }
+          }
+          if (forestThreats && forestThreatView && !forestSummaryShown) {
+            forestTime += dt
+            const events = forestThreats.update(dt, landVehicle.position)
+            for (const event of events) {
+              if (event.type === 'wave') {
+                notify(`Gelombang ${event.wave} · ${event.count} ancaman hutan mendekat`, 2600)
+              } else if (event.type === 'attack') {
+                landVehicle.hit(event.damage ?? 0)
+                const size = event.kind
+                  ? Math.min(1, forestThreatSpecs[event.kind].height / 5.6)
+                  : 0.3
+                sound.beast('attack', threatPan(event.x, event.z), size)
+                if (!forestCriticalNotified && landVehicle.damage >= 0.75) {
+                  forestCriticalNotified = true
+                  notify('Integritas kritis · menjauh atau gunakan kendaraan tempur', 2800)
+                }
+              }
+            }
+            if (landVehicle.damage >= 1 || forestTime >= forestMissionSeconds) {
+              forestSummaryShown = true
+              const survived = landVehicle.damage < 1 && forestTime >= forestMissionSeconds
+              controls.setSuspended(true)
+              forestHud?.showSummary({
+                survived,
+                seconds: Math.min(forestMissionSeconds, forestTime),
+                vehicle: landVehicle.spec.name,
+                integrity: landVehicle.damage,
+                kills: forestKills,
+              })
+            }
+          }
+          const targets = forestThreats?.targets() ?? []
+          let firing = controls.firing && !forestSummaryShown
+          let aim: ArrayLike<number> | undefined
+          if (forestGun && controls.autoFire && forestThreats && !forestSummaryShown) {
+            landVehicle.local(
+              autoMuzzle,
+              forestGun.spec.muzzle[0],
+              forestGun.spec.muzzle[1],
+              forestGun.spec.muzzle[2],
+            )
+            const pick = pickTarget(
+              {
+                x: autoMuzzle.x,
+                y: autoMuzzle.y,
+                z: autoMuzzle.z,
+                heading: landVehicle.heading,
+                speed: forestGun.spec.speed,
+                range: forestGun.spec.range,
+              },
+              forestThreats.list,
+              targets,
+            )
+            if (pick.fire) {
+              firing = true
+              aim = pick.fire.dir
+            } else if (pick.blocked && time - blockedHint > 12) {
+              blockedHint = time
+              notify('Ancaman di luar sudut tembak · putar haluan ke arah sasaran')
+            }
+          }
+          if (forestGun) {
+            const fired = forestGun.update(dt, landVehicle, firing, tracers, casings, aim)
+            if (fired > 0) {
+              effects.flashAt(forestGun.muzzle, forestGun.shotDirection, forestGun.spec.flash)
+              sound.fire(forestGun.spec.tone, fired, 60 / forestGun.spec.rpm)
+            }
+          } else if (firing && !forestGunHeld) {
+            notify('Ford F-150 tidak bersenjata · pilih kendaraan tempur di Setelan')
+          }
+          forestGunHeld = firing
+          stepCasings(casings, dt, forestGround)
+          stepTracers(
+            tracers,
+            dt,
+            forestGround,
+            (x, _y, z, vx, _vy, vz, _width, ricochet) => {
+              if (ricochet) sound.ricochet(threatPan(x, z), Math.hypot(vx, vz))
+            },
+            {
+              list: targets,
+              hit: (target, x, y, z, _vx, _vy, _vz, _width, damage) => {
+                if (!forestThreats || !forestThreatView || forestSummaryShown) return
+                const event = forestThreats.hit(target.id, damage)
+                if (!event) return
+                const killed = event.type === 'killed'
+                forestThreatView.impact(x, y, z, killed)
+                const size = event.kind
+                  ? Math.min(1, forestThreatSpecs[event.kind].height / 5.6)
+                  : 0.3
+                if (killed) {
+                  forestKills++
+                  sound.beast('dead', threatPan(x, z), size)
+                  if (event.kind === 'giant') notify('Raksasa rimba berhasil dihentikan', 2400)
+                } else {
+                  sound.beast('hit', threatPan(x, z), size)
+                }
+              },
+            },
+          )
+        }
+        forest?.update(time, dt, landVehicle.position)
+        if (forestThreats && forestThreatView) {
+          forestThreatView.update(forestThreats.list, time, dt)
+        }
+        landView.update(landVehicle)
+        damageSmoke.update(landVehicle, time, dt)
+        effects.update(tracers, dt)
+        spentCasings.update(casings)
+        camera.update(landVehicle, forestGround, delta)
+        renderer.render(scene, camera.camera)
+        requestAnimationFrame(tick)
+        return
+      }
       const changed = controls.encounters !== events.enabled
       const switched = controls.craft !== craft
       const boatChanged = controls.boat !== vessel.model
@@ -454,6 +788,7 @@ async function launch() {
             heli.toggleWinch()
             winchRaised = false
             notify('Korban dalam keranjang · derek naik otomatis')
+            spray.rescueBurst(active.position.x, active.position.y - heli.hoist, active.position.z, time)
           }
           const sharkEvents = sharks.update(
             dt,
@@ -475,54 +810,85 @@ async function launch() {
             { kind: craft, x: active.position.x, z: active.position.z },
             ocean.sea,
           )
+          const eelEvents = eels.update(
+            dt,
+            { kind: craft, x: active.position.x, z: active.position.z },
+            ocean.sea,
+          )
           for (const event of sharkEvents) {
             if (event.type === 'bite') {
               rescueEvents.push(...rescue.lose(event.victim))
             } else if (event.type === 'threat') {
-              hud.events([event])
+              hud!.events([event])
             } else if (event.type === 'lunge') {
-              hud.events([event])
+              hud!.events([event])
               const shark = sharks.sharks[event.shark]
               if (shark) sound.shark('attack', threatPan(shark.x, shark.z))
             }
           }
           for (const event of pterosaurEvents) {
             if (event.type === 'attack' && event.target === 'victim' && event.victim !== undefined) {
-              hud.events([event])
+              hud!.events([event])
               sound.pterosaur('hit', threatPan(event.x, event.z))
+              spray.splash(event.x, ocean.sea.height(event.x, event.z), event.z, time, 0.44)
               rescueEvents.push(...rescue.lose(event.victim))
             } else if (event.type === 'attack') {
-              hud.events([event])
+              hud!.events([event])
               sound.pterosaur('hit', threatPan(event.x, event.z))
+              const damageScale = difficultySettings[controls.difficulty].predatorDamage
+              if (event.target === 'helicopter') heli.hit(0.12 * damageScale)
+              else {
+                vessel.hit(0.08 * damageScale)
+                vessel.slam += 0.08 * damageScale
+              }
             } else if (event.type === 'strike') {
-              hud.events([event])
+              hud!.events([event])
               const pterosaur = pterosaurs.pterosaurs[event.pterosaur]
               if (pterosaur) sound.pterosaur('attack', threatPan(pterosaur.x, pterosaur.z))
             } else if (event.type === 'threat') {
-              hud.events([event])
+              hud!.events([event])
             }
+          }
+          for (const event of eelEvents) {
+            if (event.type === 'attack') {
+              hud!.events([event])
+              const damageScale = difficultySettings[controls.difficulty].predatorDamage
+              if (craft === 'helicopter') heli.hit(0.35 * damageScale)
+              else {
+                vessel.hit(0.18 * damageScale)
+                vessel.slam += 0.12 * damageScale
+                vessel.speed *= Math.pow(0.72, damageScale)
+              }
+              sound.spinosaurus('attack', threatPan(event.x, event.z))
+              spray.splash(event.x, ocean.sea.height(event.x, event.z), event.z, time, 0.78)
+            } else hud!.events([event])
           }
           for (const event of spinosaurusEvents) {
             if (event.type === 'attack' && event.target === 'victim' && event.victim !== undefined) {
-              hud.events([event])
+              hud!.events([event])
               sound.spinosaurus('hit', threatPan(event.x, event.z))
+              spray.splash(event.x, ocean.sea.height(event.x, event.z), event.z, time, 0.58)
               rescueEvents.push(...rescue.lose(event.victim))
             } else if (event.type === 'attack') {
-              hud.events([event])
+              hud!.events([event])
               sound.spinosaurus('attack', threatPan(event.x, event.z))
-              if (craft === 'boat') vessel.speed *= 0.55
+              const damageScale = difficultySettings[controls.difficulty].predatorDamage
+              if (craft === 'boat') {
+                vessel.hit(0.24 * damageScale)
+                vessel.speed *= Math.pow(0.55, damageScale)
+              } else heli.hit(0.28 * damageScale)
             } else if (event.type === 'threat') {
-              hud.events([event])
+              hud!.events([event])
               const spinosaurus = spinosauruses.spinosauruses[event.spinosaurus]
               if (spinosaurus)
                 sound.spinosaurus('attack', threatPan(spinosaurus.x, spinosaurus.z))
             }
           }
-          hud.events(rescueEvents)
+          hud!.events(rescueEvents)
           if (!summaryShown && rescueEvents.some((e) => e.type === 'home')) {
             summaryShown = true
             controls.setSuspended(true)
-            hud.showSummary({
+            showSeaSummary({
               saved: rescue.saved,
               lost: rescue.lost,
               seconds: missionTime,
@@ -532,6 +898,40 @@ async function launch() {
 
           const allTargets = gatherTargets()
           const allThreats = gatherThreats()
+          if (controls.autoFire && torpedoes.update(dt, {
+            x: active.position.x, y: active.position.y, z: active.position.z,
+            vx: active.velocity?.x ?? active.course.x,
+            vy: active.velocity?.y ?? 0,
+            vz: active.velocity?.z ?? active.course.z,
+          }, allThreats, allTargets)) {
+            notify('Torpedo anti-kapal selam diluncurkan')
+          }
+          torpedoes.step(dt, allTargets, (kind, id, x, y, z, damage) => {
+            spray.rescueBurst(x, y, z, time)
+            if (kind === 'shark') {
+              const event = sharks.hit(id, damage)
+              if (event?.type === 'killed') {
+                kills++
+                sound.shark('dead', threatPan(x, z))
+                hud!.events([event])
+              } else if (event) sound.shark('hit', threatPan(x, z))
+            } else if (kind === 'spinosaurus') {
+              const event = spinosauruses.hit(id, damage)
+              if (event?.type === 'killed') {
+                kills++
+                sound.spinosaurus('dead', threatPan(x, z))
+                hud!.events([event])
+              } else if (event) sound.spinosaurus('hit', threatPan(x, z))
+            } else {
+              const event = eels.hit(id, damage)
+              if (event?.type === 'killed') {
+                kills++
+                sound.spinosaurus('dead', threatPan(x, z))
+                hud!.events([event])
+              } else if (event) sound.spinosaurus('hit', threatPan(x, z))
+            }
+          })
+          torpedoView.update(torpedoes.shots)
           const manual = controls.firing
           let firing = manual
           let aim: ArrayLike<number> | undefined
@@ -557,8 +957,8 @@ async function launch() {
               notify('Ancaman di luar sudut tembak · putar haluan ke arah sasaran')
             }
           }
-          hud.setAutoFire(controls.autoFire)
-          hud.setAutoFiring(!!aim)
+          hud!.setAutoFire(controls.autoFire)
+          hud!.setAutoFiring(!!aim)
           if (gun) {
             const fired = gun.update(dt, active, firing, tracers, casings, aim)
             if (fired > 0) {
@@ -574,14 +974,24 @@ async function launch() {
             tracers,
             dt,
             ocean.sea,
-            (x, y, z, _vx, _vy, _vz, width) => {
-              spray.splash(x, y, z, time, width)
+            (x, y, z, vx, _vy, vz, width, ricochet) => {
+              spray.splash(x, y, z, time, ricochet ? width * 1.7 : width)
+              if (ricochet) sound.ricochet(threatPan(x, z), Math.hypot(vx, vz))
             },
             {
               list: allTargets,
               hit: (target, x, y, z, _vx, _vy, _vz, _width, damage) => {
                 const kind = target.kind ?? 'shark'
-                if (kind === 'pterosaur') {
+                if (kind === 'eel') {
+                  const event = eels.hit(target.id, damage)
+                  if (!event) return
+                  eelView.impact?.(x, y, z, event.type === 'killed')
+                  if (event.type === 'killed') {
+                    kills++
+                    sound.spinosaurus('dead', threatPan(x, z))
+                    hud!.events([event])
+                  } else sound.spinosaurus('hit', threatPan(x, z))
+                } else if (kind === 'pterosaur') {
                   const event = pterosaurs.hit(target.id, damage)
                   if (!event) return
                   const killed = event.type === 'killed'
@@ -589,7 +999,7 @@ async function launch() {
                   if (killed) {
                     kills++
                     sound.pterosaur('dead', threatPan(x, z))
-                    hud.events([event])
+                    hud!.events([event])
                   } else {
                     sound.pterosaur('hit', threatPan(x, z))
                   }
@@ -602,7 +1012,7 @@ async function launch() {
                     kills++
                     spray.splash(x, ocean.sea.height(x, z), z, time, 0.18)
                     sound.spinosaurus('dead', threatPan(x, z))
-                    hud.events([event])
+                    hud!.events([event])
                   } else {
                     sound.spinosaurus('hit', threatPan(x, z))
                   }
@@ -615,7 +1025,7 @@ async function launch() {
                     kills++
                     spray.splash(x, ocean.sea.height(x, z), z, time, 0.14)
                     sound.shark('dead', threatPan(x, z))
-                    hud.events([event])
+                    hud!.events([event])
                   } else {
                     sound.shark('hit', threatPan(x, z))
                   }
@@ -643,8 +1053,8 @@ async function launch() {
       }
       camera.update(active, ocean.sea, delta)
       victimView.update(ocean.sea, time)
-      baseView.update(ocean.sea, time)
-      hud.update(
+      baseView?.update(ocean.sea, time)
+      hud!.update(
         rescue,
         active.speed,
         craft,
@@ -653,6 +1063,7 @@ async function launch() {
           sharks: sharks.threatCount,
           pterosaurs: pterosaurs.threatCount,
           spinosaurus: spinosauruses.threatCount,
+          eels: eels.threatCount,
         },
       )
       const thunder = storm.update(
@@ -676,12 +1087,15 @@ async function launch() {
         )
       }
       effects.update(tracers, dt)
+      torpedoView.update(torpedoes.shots)
       spentCasings.update(casings)
+      damageSmoke.update(active, time, dt)
       sharkView.update(ocean.sea, time, dt)
       pterosaurView.update(time, dt)
       spinosaurusView.update(ocean.sea, time, dt, (x, y, z, width) =>
         spray.splash(x, y, z, time, width),
       )
+      eelView.update(ocean.sea, time, dt)
       depth.render(renderer, camera.camera, events, storm.reveal)
       post.render(scene, camera.camera, dt)
     }
@@ -691,7 +1105,13 @@ async function launch() {
     try {
       tick(ms)
       reveal()
-      hud.show()
+      if (forest) {
+        forestHud?.show()
+        notify(
+          'Hutan · W/S gas & rem · A/D kemudi · Q tembak · Pengaturan untuk cuaca & kendaraan',
+          6000,
+        )
+      } else hud!.show()
     } catch (error) {
       showError(error)
     }

@@ -1,8 +1,11 @@
 import {
+  CanvasTexture,
   CircleGeometry,
   DoubleSide,
   Group,
   Mesh,
+  MeshBasicMaterial,
+  PlaneGeometry,
   Quaternion,
   ShaderMaterial,
   Vector3,
@@ -93,6 +96,33 @@ export function makeHelicopter(world: World, model: HelicopterModelId = 'rescue'
     hull.add(tail, tailBlur)
   }
   hull.add(fuselageMesh)
+  const decals: Mesh[] = []
+  let decalTexture: CanvasTexture | undefined
+  if (model === 'mh60r') {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1024
+    canvas.height = 256
+    const ctx = canvas.getContext('2d')!
+    ctx.font = 'bold 116px Arial, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.lineWidth = 14
+    ctx.strokeStyle = '#17232b'
+    ctx.strokeText('Azmi Coast Guard', 512, 128)
+    ctx.fillStyle = '#ffffff'
+    ctx.fillText('Azmi Coast Guard', 512, 128)
+    decalTexture = new CanvasTexture(canvas)
+    for (const side of [-1, 1]) {
+      const decal = new Mesh(
+        new PlaneGeometry(2.7, 0.66),
+        new MeshBasicMaterial({ map: decalTexture, transparent: true, side: DoubleSide, depthWrite: false }),
+      )
+      decal.position.set(side * 1.08, 1.72, -0.05)
+      decal.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2
+      hull.add(decal)
+      decals.push(decal)
+    }
+  }
 
   // The hoist hangs in world space, so it lives beside the airframe group.
   const hoist = new Group()
@@ -113,6 +143,13 @@ export function makeHelicopter(world: World, model: HelicopterModelId = 'rescue'
 
   return {
     object,
+    dispose() {
+      for (const decal of decals) {
+        decal.geometry.dispose()
+        ;(decal.material as MeshBasicMaterial).dispose()
+      }
+      decalTexture?.dispose()
+    },
     update(heli: Helicopter, dt: number) {
       hull.position.copy(heli.position)
       hull.quaternion.copy(heli.attitude)

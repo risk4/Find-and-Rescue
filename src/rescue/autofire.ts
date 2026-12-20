@@ -61,7 +61,9 @@ export const isThreat = (threat: { state: string }) =>
   threat.state === 'lunge' ||
   threat.state === 'dive' ||
   threat.state === 'strike' ||
-  threat.state === 'charge'
+  threat.state === 'charge' ||
+  threat.state === 'attack' ||
+  threat.state === 'chase'
 
 type Part<T, K extends keyof T> = { [P in K]: T[P] }
 
@@ -96,10 +98,21 @@ export function threatVelocity(threat: AimEntity): [number, number, number] {
     const fallbackZ = -Math.cos(threat.heading) * threat.speed
     return [threat.vx ?? fallbackX, threat.vy ?? 0, threat.vz ?? fallbackZ]
   }
-  if (kind === 'spinosaurus') {
+  if (kind === 'spinosaurus' || kind === 'eel') {
     const fallbackX = Math.sin(threat.heading) * threat.speed
     const fallbackZ = -Math.cos(threat.heading) * threat.speed
     return [threat.vx ?? fallbackX, 0, threat.vz ?? fallbackZ]
+  }
+  if (
+    kind === 'wolf' ||
+    kind === 'bear' ||
+    kind === 'tiger' ||
+    kind === 'zombie' ||
+    kind === 'giant'
+  ) {
+    const fallbackX = Math.sin(threat.heading) * threat.speed
+    const fallbackZ = -Math.cos(threat.heading) * threat.speed
+    return [threat.vx ?? fallbackX, threat.vy ?? 0, threat.vz ?? fallbackZ]
   }
   const [vx, vz] = sharkVelocity(threat as SharkMotion)
   return [vx, 0, vz]
@@ -145,7 +158,7 @@ export function lead(
 
 function urgency(state: string) {
   if (state === 'lunge' || state === 'strike') return 3
-  if (state === 'windup' || state === 'charge') return 2
+  if (state === 'windup' || state === 'charge' || state === 'attack') return 2
   if (state === 'dive') return 1
   return 0
 }

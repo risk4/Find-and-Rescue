@@ -3,6 +3,7 @@ import type { TracerTarget } from '../simulation/guns.ts'
 import { randomStream, TAU } from '../simulation/math.ts'
 import type { Victim } from './rescue.ts'
 import { spinosaurusTargetParts } from './spinosaurus-shape.ts'
+import { difficultySettings, type Difficulty } from './difficulty.ts'
 
 export {
   SPINOSAURUS_SAIL_PEAK,
@@ -68,7 +69,7 @@ const CHARGE_TIME = 8.5
 const RETREAT_TIME = 4.8
 const CHARGE_SPEED = 11.5
 const RETREAT_SPEED = 5
-const MAX_HEALTH = 5
+const MAX_HEALTH = 10
 // Water drag dominates a low-power swimmer, so speed changes are gradual.
 const ACCELERATION = 4.6
 const DRAG = 6.2
@@ -107,8 +108,10 @@ export class Spinosauruses {
   private clock = 0
   private elapsed = 0
   private extraSpawned = 0
+  private readonly difficulty: Difficulty
 
-  constructor(seed: number, victims: Victim[], count = 2) {
+  constructor(seed: number, victims: Victim[], count = 2, difficulty: Difficulty = 'standard') {
+    this.difficulty = difficulty
     this.victims = victims
     this.rand = randomStream(seed)
     let centreX = 0
@@ -223,8 +226,9 @@ export class Spinosauruses {
       const target = this.targetPoint(spinosaurus, observer)
       const distance = Math.hypot(target.x - spinosaurus.x, target.z - spinosaurus.z)
       if (spinosaurus.state === 'swim') {
+        const aggression = this.difficulty === 'extreme' ? 1.22 : this.difficulty === 'relaxed' ? 0.82 : 1
         const trigger =
-          spinosaurus.targetKind === 'victim' ? CHARGE_TRIGGER_VICTIM : CHARGE_TRIGGER_BOAT
+          (spinosaurus.targetKind === 'victim' ? CHARGE_TRIGGER_VICTIM : CHARGE_TRIGGER_BOAT) * aggression
         if (distance <= trigger) {
           spinosaurus.state = 'charge'
           spinosaurus.stateTime = 0
@@ -432,25 +436,35 @@ export class Spinosauruses {
   }
 
   private spawnEscalation(observer: SpinosaurusObserver) {
-    const desired = Math.min(3, Math.floor(this.elapsed / 180))
+    const { spinosaurusInterval: interval, spinosaurusCap: cap } = difficultySettings[this.difficulty]
+    const desired = Math.min(cap, Math.floor(this.elapsed / interval))
     while (this.extraSpawned < desired) {
       const id = this.spinosauruses.length
       const angle = this.rand() * TAU
       const radius = 125 + this.rand() * 65
       const x = observer.x + Math.sin(angle) * radius
       const z = observer.z - Math.cos(angle) * radius
+      const availableVictim = this.victims.some((victim) => !victim.saved && !victim.lost)
       const targetKind: SpinosaurusTargetKind =
-        id % 2 === 0 || observer.kind === 'helicopter' ? 'boat' : 'victim'
+        availableVictim && id % 2 === 1 ? 'victim' : 'boat'
       this.spinosauruses.push({
         kind: 'spinosaurus', id, x, z, vx: 0, vz: 0,
         heading: Math.atan2(observer.x - x, -(observer.z - z)),
         speed: 5.2, baseSpeed: 5.2, heave: 0, heaveVelocity: 0,
         state: 'swim', stateTime: 0, targetKind,
-        targetIndex: this.victims.length ? this.extraSpawned % this.victims.length : -1,
+        targetIndex: targetKind === 'victim'
+          ? this.victims.findIndex((victim) => !victim.saved && !victim.lost)
+          : -1,
         health: MAX_HEALTH, attackCount: 0, deadTime: 0, hitFlash: 0,
       })
       this.extraSpawned++
     }
+  }
+
+  /** Whether an identified Spinosaurus can be engaged by the automatic torpedo. */
+  isAlive(id: number) {
+    const spinosaurus = this.spinosauruses.find((candidate) => candidate.id === id)
+    return !!spinosaurus && !['dead', 'gone', 'retreat'].includes(spinosaurus.state)
   }
 
   /** Apply ballistic damage. Returns an event for HUD and audio feedback. */
@@ -464,7 +478,7 @@ export class Spinosauruses {
     ) {
       return null
     }
-    spinosaurus.health = Math.max(0, spinosaurus.health - Math.max(1, damage))
+    spinosaurus.health = Math.max(0, spinosaurus.health - damage)
     spinosaurus.hitFlash = 0.42
     if (spinosaurus.health <= 0) {
       spinosaurus.state = 'dead'

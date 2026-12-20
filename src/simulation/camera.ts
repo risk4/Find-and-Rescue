@@ -1,11 +1,15 @@
 import { PerspectiveCamera, Vector3 } from 'three'
 import { clamp, damp } from './math.ts'
-import type { Sea } from '../ocean/spectrum.ts'
 import type { Craft, CraftKind } from './craft.ts'
 
 const nearRange = 8.8
 const farRange = 55
 const zoomSpan = Math.log(farRange / nearRange)
+
+export type CameraSurface = {
+  height(x: number, z: number): number
+  rogue?: { height(x: number, z: number): number }
+}
 
 export class Chase {
   readonly camera = new PerspectiveCamera(44, 1, 0.11, 1900)
@@ -65,7 +69,7 @@ export class Chase {
     this.lift = 0
   }
 
-  update(boat: Pick<Craft, 'position' | 'heading'>, sea: Sea, dt: number) {
+  update(boat: Pick<Craft, 'position' | 'heading'>, sea: CameraSurface | null, dt: number) {
     const { camera, target } = this
     if (!this.started) {
       this.currentYaw = this.yaw
@@ -84,19 +88,21 @@ export class Chase {
     const dist = d * Math.cos(this.currentTilt)
     const x = boat.position.x + dist * Math.sin(a)
     const z = boat.position.z + dist * Math.cos(a)
-    const carrier = sea.rogue?.height(boat.position.x, boat.position.z) ?? 0
+    const carrier = sea?.rogue?.height(boat.position.x, boat.position.z) ?? 0
     const base = boat.position.y - carrier
     if (!this.started) this.height = base
     this.height = damp(this.height, base, 5.7, dt)
     const targetY = carrier + 2.53 + 0.55 * this.height + 0.45 * base
     const cameraY = carrier + 2.53 + this.height * 0.81 + d * Math.sin(this.currentTilt)
-    const floor = sea.height(x, z) + 1.04
+    const floor = sea ? sea.height(x, z) + 1.04 : 0.8
     let safety = floor
-    for (let i = 1; i <= 6; i++) {
-      const t = i * 0.103
-      const hill = sea.height(x + (boat.position.x - x) * t, z + (boat.position.z - z) * t)
-      const clearance = (hill + 0.65 - t * targetY) / (1 - t)
-      safety = Math.max(safety, clearance)
+    if (sea) {
+      for (let i = 1; i <= 6; i++) {
+        const t = i * 0.103
+        const hill = sea.height(x + (boat.position.x - x) * t, z + (boat.position.z - z) * t)
+        const clearance = (hill + 0.65 - t * targetY) / (1 - t)
+        safety = Math.max(safety, clearance)
+      }
     }
     const extra = Math.max(0, safety - cameraY)
     this.lift = this.started ? damp(this.lift, extra, extra > this.lift ? 11 : 2.7, dt) : extra

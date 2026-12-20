@@ -165,6 +165,39 @@ test('Tracers drop under gravity, strike the sea and expire at maximum range', (
   assert.equal(aging.length, 1)
 })
 
+test('A seeded shallow water impact can skip once and loses most of its energy', () => {
+  const pool = [{ x: 0, y: 1, z: 0, vx: 300, vy: -10, vz: 0, age: 0, life: 4, width: 0.1, ricochetRoll: 0.1 }]
+  const impacts = []
+  const sea = { height: () => 0 }
+  stepTracers(pool, 0.1, sea, (...args) => impacts.push(args))
+  assert.equal(pool.length, 1)
+  assert.equal(pool[0].ricochets, 1)
+  assert.ok(pool[0].y > 0)
+  assert.ok(pool[0].vy > 0)
+  assert.ok(Math.hypot(pool[0].vx, pool[0].vz) < 300)
+  assert.equal(impacts.length, 1)
+  assert.equal(impacts[0][7], true, 'impact callback distinguishes a skip')
+
+  // The same bullet is no longer eligible for another water skip.
+  pool[0].y = 0.001
+  pool[0].vy = -4
+  pool[0].ricochetRoll = 0
+  stepTracers(pool, 0.02, sea, (...args) => impacts.push(args))
+  assert.equal(pool.length, 0)
+  assert.equal(impacts.length, 2)
+})
+
+test('Steep or unlucky water hits are absorbed normally', () => {
+  for (const ricochetRoll of [0, 0.9]) {
+    const pool = [{ x: 0, y: 1, z: 0, vx: 40, vy: -80, vz: 0, age: 0, life: 4, width: 0.1, ricochetRoll }]
+    const impacts = []
+    stepTracers(pool, 0.02, { height: () => 0 }, (...args) => impacts.push(args))
+    assert.equal(pool.length, 0)
+    assert.equal(impacts.length, 1)
+    assert.equal(impacts[0][7], undefined)
+  }
+})
+
 test('Tracer renderer shows streaks and a short muzzle flash', () => {
   const view = new Tracers()
   const flashPos = new Vector3(1, 2, -3)

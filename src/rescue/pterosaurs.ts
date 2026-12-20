@@ -3,6 +3,7 @@ import type { TracerTarget } from '../simulation/guns.ts'
 import { randomStream, TAU } from '../simulation/math.ts'
 import type { Victim } from './rescue.ts'
 import { pterosaurTargetParts } from './pterosaur-shape.ts'
+import { difficultySettings, type Difficulty } from './difficulty.ts'
 
 export {
   PTEROSAUR_WING_FLAP,
@@ -81,7 +82,7 @@ const AIR_DRAG = 7
 const MIN_AIRSPEED = 7
 /** Fraction of vertical speed traded for airspeed when climbing or diving. */
 const SPEED_TRADE = 0.04
-const MAX_HEALTH = 2
+const MAX_HEALTH = 5
 
 const angleLerp = (from: number, to: number, amount: number) => {
   const delta = Math.atan2(Math.sin(to - from), Math.cos(to - from))
@@ -103,8 +104,10 @@ export class Pterosaurs {
   private clock = 0
   private elapsed = 0
   private extraSpawned = 0
+  private readonly difficulty: Difficulty
 
-  constructor(seed: number, victims: Victim[], count = 3) {
+  constructor(seed: number, victims: Victim[], count = 3, difficulty: Difficulty = 'standard') {
+    this.difficulty = difficulty
     this.victims = victims
     this.rand = randomStream(seed)
     let centreX = 0
@@ -195,6 +198,12 @@ export class Pterosaurs {
     this.elapsed += dt
     this.spawnEscalation(observer)
     for (const pterosaur of this.pterosaurs) {
+      if (pterosaur.state !== 'falling' && pterosaur.state !== 'gone' && pterosaur.state !== 'retreat' && this.invalidTarget(pterosaur, observer)) {
+        pterosaur.state = 'roam'
+        pterosaur.stateTime = 0
+        pterosaur.targetIndex = -1
+        pterosaur.attackDelay = Math.min(pterosaur.attackDelay, 3)
+      }
       pterosaur.hitFlash = Math.max(0, pterosaur.hitFlash - dt)
       if (pterosaur.state === 'gone') continue
       if (pterosaur.state === 'falling') {
@@ -227,7 +236,14 @@ export class Pterosaurs {
   }
 
   private targetLost(pterosaur: Pterosaur, observer: PterosaurObserver) {
-    if (pterosaur.state !== 'dive' && pterosaur.state !== 'strike') return false
+    if (pterosaur.targetKind === 'victim') {
+      const victim = this.victims[pterosaur.targetIndex]
+      return !victim || victim.saved || victim.lost
+    }
+    return pterosaur.targetKind !== observer.kind
+  }
+
+  private invalidTarget(pterosaur: Pterosaur, observer: PterosaurObserver) {
     if (pterosaur.targetKind === 'victim') {
       const victim = this.victims[pterosaur.targetIndex]
       return !victim || victim.saved || victim.lost
@@ -287,7 +303,7 @@ export class Pterosaurs {
     const craftInRange = craftDistance <= ENGAGE_RANGE
     if (victimCandidates.length === 0 && !craftInRange) return
 
-    pterosaur.attackDelay -= dt
+    pterosaur.attackDelay -= dt * (this.difficulty === 'extreme' ? 1.35 : this.difficulty === 'relaxed' ? 0.78 : 1)
     if (pterosaur.attackDelay > 0) return
 
     // Alternate between swimmers and craft so both kinds of threat occur, then
@@ -554,7 +570,8 @@ export class Pterosaurs {
   }
 
   private spawnEscalation(observer: PterosaurObserver) {
-    const desired = Math.min(4, Math.floor(this.elapsed / 120))
+    const { pterosaurInterval: interval, pterosaurCap: cap } = difficultySettings[this.difficulty]
+    const desired = Math.min(cap, Math.floor(this.elapsed / interval))
     while (this.extraSpawned < desired) {
       const id = this.pterosaurs.length
       const angle = this.rand() * TAU
@@ -566,8 +583,8 @@ export class Pterosaurs {
         kind: 'pterosaur', id, x, y: cruise, z, vx: 0, vy: 0, vz: 0,
         heading: Math.atan2(observer.x - x, -(observer.z - z)),
         speed: 8.5 + this.rand() * 2, state: 'roam', stateTime: 0,
-        targetKind: id % 2 ? 'boat' : 'victim',
-        targetIndex: this.victims.length ? id % this.victims.length : -1,
+        targetKind: id % 2 && observer.kind === 'boat' ? 'boat' : 'victim',
+        targetIndex: this.victims.length ? this.victims.findIndex((v) => !v.saved && !v.lost) : -1,
         cruise, cruiseSpeed: 12, health: MAX_HEALTH,
         attackDelay: 4 + this.rand() * 5, attackCount: 0,
         wanderAngle: angle + Math.PI, wanderRadius: 55 + this.rand() * 40,
@@ -588,7 +605,7 @@ export class Pterosaurs {
     ) {
       return null
     }
-    pterosaur.health = Math.max(0, pterosaur.health - Math.max(1, damage))
+    pterosaur.health = Math.max(0, pterosaur.health - damage)
     pterosaur.hitFlash = 0.34
     if (pterosaur.health <= 0) {
       pterosaur.state = 'falling'

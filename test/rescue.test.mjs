@@ -18,6 +18,19 @@ test('Five survivors, the first one close, all deterministic from the seed', () 
   assert.ok(a.distance >= 105 && a.distance <= 160)
 })
 
+test('Helicopter missions spread later survivors farther while the first survivor stays close', () => {
+  const boatMission = new Rescue(19, 0, 0, 'boat', 'standard')
+  const heliMission = new Rescue(19, 0, 0, 'helicopter', 'standard')
+  const extremeMission = new Rescue(19, 0, 0, 'helicopter', 'extreme')
+  const distances = (mission) => mission.victims.map((victim) => Math.hypot(victim.x, victim.z))
+  const boatDistances = distances(boatMission)
+  const heliDistances = distances(heliMission)
+  const extremeDistances = distances(extremeMission)
+  assert.equal(heliDistances[0], boatDistances[0])
+  assert.ok(heliDistances.slice(1).every((distance, i) => distance > boatDistances[i + 1]))
+  assert.ok(extremeDistances.slice(1).every((distance, i) => distance > heliDistances[i + 1]))
+})
+
 test('The compass points at the survivor relative to the heading', () => {
   const r = new Rescue(3, 0, 0)
   const v = r.victims[0]

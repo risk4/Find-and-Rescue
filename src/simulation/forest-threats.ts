@@ -1,0 +1,360 @@
+import { clamp, randomStream } from './math.ts'
+import { groundHeight } from './terrain.ts'
+import type { TracerTarget } from './guns.ts'
+
+export type ForestThreatKind = 'wolf' | 'bear' | 'tiger' | 'zombie' | 'giant'
+
+export interface ForestThreatSpec {
+  id: ForestThreatKind
+  label: string
+  /** Health points; small-arms hits deal 2-4 points depending on calibre. */
+  health: number
+  /** Overland chase speed in metres per second. */
+  speed: number
+  /** Base integrity damage per successful attack (scaled by difficulty). */
+  damage: number
+  attackRange: number
+  attackInterval: number
+  /** Collision and hit sphere radius. */
+  radius: number
+  /** Real-world height in metres, used for aim points and rendering. */
+  height: number
+  /** Number of creatures spawned together around one pack anchor. */
+  pack: number
+}
+
+export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
+  wolf: {
+    id: 'wolf',
+    label: 'Serigala',
+    health: 34,
+    speed: 13.5,
+    damage: 0.035,
+    attackRange: 2.7,
+    attackInterval: 0.95,
+    radius: 0.9,
+    height: 1.5,
+    pack: 3,
+  },
+  bear: {
+    id: 'bear',
+    label: 'Beruang',
+    health: 105,
+    speed: 9.4,
+    damage: 0.085,
+    attackRange: 3.3,
+    attackInterval: 1.55,
+    radius: 1.35,
+    height: 2.2,
+    pack: 1,
+  },
+  tiger: {
+    id: 'tiger',
+    label: 'Harimau Siberia',
+    health: 72,
+    speed: 16.2,
+    damage: 0.075,
+    attackRange: 3.1,
+    attackInterval: 1.15,
+    radius: 1.15,
+    height: 1.8,
+    pack: 1,
+  },
+  zombie: {
+    id: 'zombie',
+    label: 'Zombie',
+    health: 52,
+    speed: 4.8,
+    damage: 0.045,
+    attackRange: 2.5,
+    attackInterval: 1.35,
+    radius: 0.9,
+    height: 1.9,
+    pack: 3,
+  },
+  giant: {
+    id: 'giant',
+    label: 'Raksasa Rimba',
+    health: 340,
+    speed: 5.6,
+    damage: 0.17,
+    attackRange: 5.4,
+    attackInterval: 2.4,
+    radius: 2.5,
+    height: 5.6,
+    pack: 1,
+  },
+}
+
+export const forestThreatKinds = Object.keys(forestThreatSpecs) as ForestThreatKind[]
+
+export const isForestThreatKind = (value: unknown): value is ForestThreatKind =>
+  typeof value === 'string' && value in forestThreatSpecs
+
+export type ForestThreatState = 'chase' | 'attack'
+
+export interface ForestThreat {
+  id: number
+  kind: ForestThreatKind
+  state: ForestThreatState
+  x: number
+  y: number
+  z: number
+  heading: number
+  speed: number
+  vx: number
+  vz: number
+  health: number
+  maxHealth: number
+  cooldown: number
+  /** Stable animation phase so individual creatures do not move in lockstep. */
+  phase: number
+}
+
+export interface ForestThreatEvent {
+  type: 'wave' | 'attack' | 'hit' | 'killed'
+  kind?: ForestThreatKind
+  id?: number
+  x: number
+  y: number
+  z: number
+  damage?: number
+  wave?: number
+  count?: number
+}
+
+export const forestBounds = { x: 145, z: 395 }
+export const forestMissionSeconds = 120
+export const maxForestThreats = 18
+
+// Each wave introduces more of the forest roster while remaining survivable on foot.
+const wavePatterns: ForestThreatKind[][] = [
+  ['wolf', 'wolf', 'wolf', 'bear'],
+  ['zombie', 'zombie', 'zombie', 'wolf', 'wolf'],
+  ['tiger', 'tiger', 'wolf', 'wolf', 'zombie'],
+  ['giant', 'bear', 'wolf', 'wolf', 'zombie', 'zombie'],
+  ['tiger', 'bear', 'bear', 'wolf', 'wolf', 'zombie', 'zombie'],
+  ['giant', 'tiger', 'wolf', 'wolf', 'wolf', 'zombie', 'zombie', 'zombie'],
+]
+
+const wrapAngle = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
+
+export function waveComposition(wave: number): ForestThreatKind[] {
+  return [...wavePatterns[Math.max(0, wave - 1) % wavePatterns.length]]
+}
+
+/** Deterministic forest predator simulation: waves, packs, pursuit and melee attacks. */
+export class ForestThreats {
+  readonly list: ForestThreat[] = []
+  kills = 0
+  wave = 0
+  nextWave = 2.5
+  private nextId = 1
+  private readonly seed: number
+  private rng: () => number
+  private damageScale: number
+
+  constructor(seed = 0x51f0e57, damageScale = 1) {
+    this.seed = seed >>> 0
+    this.rng = randomStream(this.seed)
+    this.damageScale = Math.max(0.25, Math.min(2.5, damageScale))
+  }
+
+  get count() {
+    return this.list.length
+  }
+
+  /** Reset the wave schedule and optionally apply the difficulty for the new mission. */
+  reset(damageScale = this.damageScale) {
+    this.list.length = 0
+    this.kills = 0
+    this.wave = 0
+    this.nextWave = 2.5
+    this.nextId = 1
+    this.rng = randomStream(this.seed)
+    this.damageScale = Math.max(0.25, Math.min(2.5, damageScale))
+  }
+
+  /** Discrete hit volumes consumed by the shared tracer sweep. */
+  targets(): TracerTarget[] {
+    return this.list.map((threat) => {
+      const spec = forestThreatSpecs[threat.kind]
+      return {
+        kind: threat.kind,
+        id: threat.id,
+        x: threat.x,
+        y: threat.y + spec.height * 0.55,
+        z: threat.z,
+        radius: spec.radius,
+      }
+    })
+  }
+
+  update(dt: number, player: { x: number; z: number }): ForestThreatEvent[] {
+    const events: ForestThreatEvent[] = []
+    if (!(dt > 0)) return events
+    this.nextWave -= dt
+    if (this.nextWave <= 0) {
+      if (this.list.length < maxForestThreats) {
+        this.wave++
+        const spawned = this.spawnWave(player, this.wave)
+        events.push({
+          type: 'wave',
+          wave: this.wave,
+          count: spawned.length,
+          x: player.x,
+          y: 0,
+          z: player.z,
+        })
+        this.nextWave = Math.max(17, 29 - this.wave * 1.5)
+      } else {
+        this.nextWave = 4
+      }
+    }
+
+    for (const threat of this.list) {
+      const spec = forestThreatSpecs[threat.kind]
+      threat.cooldown = Math.max(0, threat.cooldown - dt)
+      threat.phase += dt
+      const dx = player.x - threat.x
+      const dz = player.z - threat.z
+      const distance = Math.hypot(dx, dz)
+      if (distance <= spec.attackRange) {
+        threat.state = 'attack'
+        threat.speed = 0
+        threat.vx = 0
+        threat.vz = 0
+        if (distance > 0.001) threat.heading = Math.atan2(dx, -dz)
+        if (threat.cooldown <= 0) {
+          threat.cooldown = spec.attackInterval
+          events.push({
+            type: 'attack',
+            kind: threat.kind,
+            id: threat.id,
+            x: threat.x,
+            y: threat.y,
+            z: threat.z,
+            damage: spec.damage * this.damageScale,
+          })
+        }
+        continue
+      }
+
+      threat.state = 'chase'
+      const desired = Math.atan2(dx, -dz)
+      const turn = clamp(wrapAngle(desired - threat.heading), -3.2 * dt, 3.2 * dt)
+      threat.heading = wrapAngle(threat.heading + turn)
+      const close = distance < spec.attackRange * 1.7 ? 0.4 : 1
+      threat.speed = spec.speed * close
+      threat.vx = Math.sin(threat.heading) * threat.speed
+      threat.vz = -Math.cos(threat.heading) * threat.speed
+
+      // A light separation pass keeps packs from collapsing into one silhouette.
+      let pushX = 0
+      let pushZ = 0
+      for (const other of this.list) {
+        if (other === threat) continue
+        const ox = threat.x - other.x
+        const oz = threat.z - other.z
+        const min = spec.radius + forestThreatSpecs[other.kind].radius
+        const d2 = ox * ox + oz * oz
+        if (d2 > 0.0001 && d2 < min * min) {
+          const d = Math.sqrt(d2)
+          const strength = (min - d) / min
+          pushX += (ox / d) * strength * spec.speed * 0.7
+          pushZ += (oz / d) * strength * spec.speed * 0.7
+        }
+      }
+
+      threat.x = clamp(threat.x + (threat.vx + pushX) * dt, -forestBounds.x, forestBounds.x)
+      threat.z = clamp(threat.z + (threat.vz + pushZ) * dt, -forestBounds.z, forestBounds.z)
+      threat.y = groundHeight(threat.x, threat.z)
+    }
+    return events
+  }
+
+  hit(id: number, damage: number): ForestThreatEvent | null {
+    const index = this.list.findIndex((threat) => threat.id === id)
+    if (index < 0) return null
+    const threat = this.list[index]
+    const spec = forestThreatSpecs[threat.kind]
+    threat.health -= Math.max(1, damage)
+    if (threat.health > 0) {
+      return {
+        type: 'hit',
+        kind: threat.kind,
+        id: threat.id,
+        x: threat.x,
+        y: threat.y + spec.height * 0.55,
+        z: threat.z,
+        damage,
+      }
+    }
+    this.list.splice(index, 1)
+    this.kills++
+    return {
+      type: 'killed',
+      kind: threat.kind,
+      id: threat.id,
+      x: threat.x,
+      y: threat.y + spec.height * 0.55,
+      z: threat.z,
+    }
+  }
+
+  private spawnWave(player: { x: number; z: number }, wave: number) {
+    const pattern = waveComposition(wave)
+    const spawned: ForestThreat[] = []
+    const room = maxForestThreats - this.list.length
+    let placed = 0
+    let lastKind: ForestThreatKind | null = null
+    let anchor = { x: player.x, z: player.z }
+    for (const kind of pattern) {
+      if (placed >= room) break
+      const spec = forestThreatSpecs[kind]
+      if (kind !== lastKind || spec.pack === 1) {
+        const point = this.spawnPoint(player)
+        anchor = { x: point.x, z: point.z }
+      }
+      lastKind = kind
+      const ring = placed > 0 ? (this.rng() - 0.5) * 6 : 0
+      const x = clamp(anchor.x + ring, -forestBounds.x, forestBounds.x)
+      const z = clamp(anchor.z + (placed > 0 ? (this.rng() - 0.5) * 6 : 0), -forestBounds.z, forestBounds.z)
+      const threat: ForestThreat = {
+        id: this.nextId++,
+        kind,
+        state: 'chase',
+        x,
+        y: groundHeight(x, z),
+        z,
+        heading: Math.atan2(player.x - x, -(player.z - z)),
+        speed: 0,
+        vx: 0,
+        vz: 0,
+        health: spec.health,
+        maxHealth: spec.health,
+        cooldown: 0.2 + this.rng() * 0.5,
+        phase: this.rng() * 10,
+      }
+      this.list.push(threat)
+      spawned.push(threat)
+      placed++
+    }
+    return spawned
+  }
+
+  private spawnPoint(player: { x: number; z: number }) {
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const angle = this.rng() * Math.PI * 2
+      const distance = 62 + this.rng() * 55
+      const x = clamp(player.x + Math.sin(angle) * distance, -forestBounds.x, forestBounds.x)
+      const z = clamp(player.z - Math.cos(angle) * distance, -forestBounds.z, forestBounds.z)
+      if (Math.hypot(x - player.x, z - player.z) > 32) return { x, z }
+    }
+    const angle = this.rng() * Math.PI * 2
+    return {
+      x: clamp(player.x + Math.sin(angle) * 48, -forestBounds.x, forestBounds.x),
+      z: clamp(player.z - Math.cos(angle) * 48, -forestBounds.z, forestBounds.z),
+    }
+  }
+}

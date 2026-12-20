@@ -7,3 +7,5 @@ dist/
 !.env.example
 coverage/
 *.zip
+*.rar
+*.tar.gz

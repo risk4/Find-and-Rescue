@@ -774,7 +774,7 @@ async function launch() {
           const best = (nearest.x - landVehicle!.position.x) ** 2 + (nearest.z - landVehicle!.position.z) ** 2
           return d < best ? threat : nearest
         }, null)
-        landView.update(landVehicle, nearestThreat)
+        landView.update(landVehicle, nearestThreat, dt)
         damageSmoke.update(landVehicle, time, dt)
         effects.update(tracers, dt)
         spentCasings.update(casings)

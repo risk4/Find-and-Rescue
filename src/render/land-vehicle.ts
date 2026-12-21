@@ -24,6 +24,12 @@ import { loftData, makeTrackPath, type LoftSection, type TrackPath, type TrackPo
 
 const TAU = Math.PI * 2
 
+/** Move an angle toward a target along the shortest arc without overshooting. */
+export function approachTurretAngle(current: number, target: number, maxStep: number) {
+  const delta = Math.atan2(Math.sin(target - current), Math.cos(target - current))
+  return current + Math.max(-maxStep, Math.min(maxStep, delta))
+}
+
 const palette: Record<LandVehicleModel, number> = {
   f150: 0x7d8a76,
   humvee: 0x6b6f4c,
@@ -318,6 +324,7 @@ function trackRig(
   roadWheels: number,
 ): TrackRig {
   const group = new Group()
+  group.name = side < 0 ? 'left-track-assembly' : 'right-track-assembly'
   group.position.set(x, 0, 0)
   parent.add(group)
   const thickness = 0.055
@@ -337,7 +344,9 @@ function trackRig(
 
   const half = length / 2 - endRadius
   const wheels: TrackRig['wheels'] = []
-  const radius = 0.29
+  // Slightly larger road wheels give the Lynx/Bradley running gear a more
+  // believable road-wheel-to-sprocket proportion.
+  const radius = 0.32
   const baseY = thickness + radius
   const span = half - 0.6
   for (let i = 0; i < roadWheels; i++) {
@@ -345,6 +354,7 @@ function trackRig(
     const z = -span + (i * 2 * span) / (roadWheels - 1)
     mount.position.set(0, baseY, z)
     const w = wheel(materials, radius, width * 0.7, 'steel')
+    w.group.name = 'procedural-road-wheel-spin'
     mount.add(w.group)
     group.add(mount)
     wheels.push({ mount, spin: w.group, radius, z, base: baseY })
@@ -598,6 +608,8 @@ type TrackedKit = {
   glacisTilt: number
   /** Front-right powerpack with the troop compartment behind, as on the Lynx and the Bradley. */
   engineFront?: boolean
+  /** KF41 Lynx uses seven road wheels per side; Bradley uses six. */
+  roadWheels?: number
 }
 
 function trackedBase(m: Materials, kit: TrackedKit) {
@@ -642,7 +654,7 @@ function trackedBase(m: Materials, kit: TrackedKit) {
     box(group, m.steelDark, 0.26, 0.04, 0.12, -0.72 + i * 0.3, kit.turretBase + 0.07, kit.noseZ + 1.6, 0.01)
   }
   for (const side of [-1, 1] as const) {
-    tracks.push(trackRig(group, m, side, side * kit.trackX, kit.trackWidth, kit.trackLength, 6))
+    tracks.push(trackRig(group, m, side, side * kit.trackX, kit.trackWidth, kit.trackLength, kit.roadWheels ?? 6))
   }
   // Turret skin; the weapons themselves are added per model.
   skin(group, m.hullPaint, kit.turret, { ring: 18, camo: 1 })
@@ -678,6 +690,7 @@ function lynx(m: Materials): Built {
     tailZ: 3.72,
     glacisTilt: 0.38,
     engineFront: true,
+    roadWheels: 7,
   })
   // Flat modular side armour and wedge-shaped cheek panels around the Lance turret.
   for (const side of [-1, 1]) {
@@ -783,7 +796,8 @@ export function makeLandVehicle(model: LandVehicleModel) {
   let turretPivot: Group | null = null
   let turretBaseRotation = 0
   let turretAngle = 0
-  let turretScanPhase = 0
+  const turretTargetLocal = new Vector3()
+  const turretWorldPosition = new Vector3()
   const assetNames: Partial<Record<LandVehicleModel, string>> = {
     humvee: 'russian_gaz_tigr.glb',
     'lynx-kf41': 'kf41_lynx_prototype_armored_warfare.glb',
@@ -924,16 +938,25 @@ export function makeLandVehicle(model: LandVehicleModel) {
     setHeadlights(strength: number) {
       lamp.intensity = 260 * Math.max(0, Math.min(1, strength))
     },
-    update(vehicle: LandVehicle, _target?: { x: number; z: number } | null) {
+    update(vehicle: LandVehicle, target?: { x: number; z: number; y?: number } | null, dt = 1 / 60) {
       group.position.copy(vehicle.position)
       group.quaternion.copy(vehicle.attitude)
-      // Decorative scan only: do not bind this visual pivot to threat coordinates
-      // or weapon targeting. The turret gently sweeps around its neutral heading.
-      if (turretPivot) {
-        turretScanPhase += 0.006
-        const scan = Math.sin(turretScanPhase) * 0.28
-        const delta = scan - turretAngle
-        turretAngle += Math.max(-1.2 * Math.PI / 180, Math.min(1.2 * Math.PI / 180, delta))
+      // Aim the imported turret in its parent's local space. This accounts for
+      // the GLB's axis correction, vehicle heading, suspension attitude and any
+      // nested model transforms instead of treating world yaw as local yaw.
+      if (turretPivot?.parent) {
+        const parent = turretPivot.parent
+        parent.updateWorldMatrix(true, false)
+        turretPivot.getWorldPosition(turretWorldPosition)
+        turretTargetLocal.set(target?.x ?? turretWorldPosition.x, target?.y ?? turretWorldPosition.y, target?.z ?? turretWorldPosition.z)
+        parent.worldToLocal(turretTargetLocal)
+        const dx = turretTargetLocal.x - turretPivot.position.x
+        const dz = turretTargetLocal.z - turretPivot.position.z
+        // Imported tracked GLBs are rotated by PI around Y so their +Z axis
+        // becomes the simulation's forward (-Z) axis.
+        const desired = target ? Math.atan2(dx, dz) - turretBaseRotation : 0
+        const maxStep = 1.8 * Math.max(0, Math.min(0.05, dt))
+        turretAngle = approachTurretAngle(turretAngle, desired, maxStep)
         turretPivot.rotation.y = turretBaseRotation + turretAngle
       }
       for (const corner of built.corners) {

@@ -1,4 +1,6 @@
 import {
+  AnimationMixer,
+  Box3,
   BoxGeometry,
   ConeGeometry,
   CylinderGeometry,
@@ -8,15 +10,28 @@ import {
   MeshStandardMaterial,
   Object3D,
   SphereGeometry,
+  Vector3,
   type BufferGeometry,
   type Material,
 } from 'three'
-import type { ForestThreat, ForestThreatKind } from '../simulation/forest-threats.ts'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js'
+import { forestThreatSpecs, type ForestThreat, type ForestThreatKind } from '../simulation/forest-threats.ts'
 
 const unitBox = new BoxGeometry(1, 1, 1)
 const unitSphere = new SphereGeometry(1, 10, 8)
 const unitCone = new ConeGeometry(1, 1, 8)
 const unitCylinder = new CylinderGeometry(1, 1, 1, 8)
+
+const assetFiles: Partial<Record<ForestThreatKind, string>> = {
+  wolf: '/models/forest-threats/wolf.glb',
+  bear: '/models/forest-threats/bear.glb',
+  tiger: '/models/forest-threats/tiger.glb',
+  zombie: '/models/forest-threats/zombie.glb',
+}
+
+type ThreatAsset = { scene: Object3D; animations: import('three').AnimationClip[] }
+const assetLoader = new GLTFLoader()
 
 const materials = {
   wolf: new MeshStandardMaterial({ color: 0x7c8288, roughness: 0.95 }),
@@ -36,11 +51,15 @@ const materials = {
 }
 
 type Entry = {
+  kind: ForestThreatKind
   group: Group
   legs: Object3D[]
   arms: Object3D[]
   rate: number
   amplitude: number
+  mixer?: AnimationMixer
+  actions?: Map<string, ReturnType<AnimationMixer['clipAction']>>
+  activeAction?: ReturnType<AnimationMixer['clipAction']>
 }
 
 function part(
@@ -111,7 +130,7 @@ function makeWolf() {
   for (const [x, z] of [[-0.22, -0.48], [0.22, -0.48], [-0.22, 0.52], [0.22, 0.52]]) {
     legs.push(smoothLeg(group, x, 0.78, z, 0.17, 0.72, 0.2, materials.wolfDark))
   }
-  return { group, legs, arms: [] as Object3D[], rate: 9.5, amplitude: 0.62 }
+  return { kind: 'wolf' as const, group, legs, arms: [] as Object3D[], rate: 9.5, amplitude: 0.62 }
 }
 
 function makeBear() {
@@ -132,7 +151,7 @@ function makeBear() {
     legs.push(smoothLeg(group, x, 0.88, z, 0.34, 0.82, 0.4, materials.bear))
     part(group, unitSphere, materials.wolfDark, 0.16, 0.07, 0.2, x, 0.16, z - 0.08)
   }
-  return { group, legs, arms: [] as Object3D[], rate: 7.2, amplitude: 0.5 }
+  return { kind: 'bear' as const, group, legs, arms: [] as Object3D[], rate: 7.2, amplitude: 0.5 }
 }
 
 function makeTiger() {
@@ -157,7 +176,7 @@ function makeTiger() {
   for (const [x, z] of [[-0.3, -0.58], [0.3, -0.58], [-0.3, 0.65], [0.3, 0.65]]) {
     legs.push(smoothLeg(group, x, 0.84, z, 0.22, 0.8, 0.26, materials.tiger))
   }
-  return { group, legs, arms: [] as Object3D[], rate: 10, amplitude: 0.66 }
+  return { kind: 'tiger' as const, group, legs, arms: [] as Object3D[], rate: 10, amplitude: 0.66 }
 }
 
 function makeZombie() {
@@ -189,7 +208,7 @@ function makeZombie() {
   for (const side of [-1, 1]) {
     legs.push(leg(group, side * 0.17, 0.78, 0, 0.22, 0.78, 0.25, materials.zombiePants))
   }
-  return { group, legs, arms, rate: 4.6, amplitude: 0.38 }
+  return { kind: 'zombie' as const, group, legs, arms, rate: 4.6, amplitude: 0.38 }
 }
 
 function makeGiant() {
@@ -244,7 +263,7 @@ function makeGiant() {
   knob.position.y = 0.95
   club.add(knob)
   group.add(club)
-  return { group, legs, arms, rate: 3.3, amplitude: 0.34 }
+  return { kind: 'giant' as const, group, legs, arms, rate: 3.3, amplitude: 0.34 }
 }
 
 function build(kind: ForestThreatKind) {
@@ -269,6 +288,47 @@ type Impact = {
 }
 
 /** Creates renderable low-poly models for all active forest threats. */
+function makeAnimatedAssetEntry(kind: ForestThreatKind, asset: ThreatAsset): Entry {
+  const group = new Group()
+  const model = cloneSkeleton(asset.scene)
+  const bounds = new Box3().setFromObject(model)
+  const size = bounds.getSize(new Vector3())
+  const targetHeight = forestThreatSpecs[kind].height
+  const scale = targetHeight / Math.max(0.001, size.y)
+  model.scale.multiplyScalar(scale)
+  model.position.set(
+    -(bounds.min.x + bounds.max.x) * 0.5 * scale,
+    -bounds.min.y * scale,
+    -(bounds.min.z + bounds.max.z) * 0.5 * scale,
+  )
+  model.traverse((node) => {
+    if (node instanceof Mesh) {
+      node.castShadow = true
+      node.receiveShadow = true
+    }
+  })
+  group.add(model)
+  const mixer = new AnimationMixer(model)
+  const actions = new Map<string, ReturnType<AnimationMixer['clipAction']>>()
+  for (const clip of asset.animations) actions.set(clip.name.toLowerCase(), mixer.clipAction(clip))
+  return { kind, group, legs: [], arms: [], rate: 0, amplitude: 0, mixer, actions }
+}
+
+function selectAnimation(entry: Entry, state: ForestThreat['state']) {
+  if (!entry.actions?.size || !entry.mixer) return
+  const names = [...entry.actions.keys()]
+  const find = (...terms: string[]) => names.find((name) => terms.some((term) => name.includes(term)))
+  const selected = state === 'attack'
+    ? find('attack', 'bite', 'hit', 'howl') ?? names[0]
+    : find('run', 'walk fast', 'walk', 'idle') ?? names[0]
+  const action = entry.actions.get(selected)
+  if (!action || action === entry.activeAction) return
+  entry.activeAction?.fadeOut(0.18)
+  action.reset().fadeIn(0.18).play()
+  entry.activeAction = action
+}
+
+/** Creates renderable low-poly models for all active forest threats. */ 
 export function makeForestThreatView() {
   const group = new Group()
   const entries = new Map<number, Entry>()
@@ -288,6 +348,30 @@ export function makeForestThreatView() {
     impacts.push({ mesh, life: 0, max: 0.24 })
   }
   let nextImpact = 0
+  const assets = new Map<ForestThreatKind, ThreatAsset>()
+  const assetsReady = Promise.all(
+    Object.entries(assetFiles).map(async ([kind, url]) => {
+      try {
+        const gltf = await assetLoader.loadAsync(url)
+        assets.set(kind as ForestThreatKind, { scene: gltf.scene, animations: gltf.animations })
+        for (const entry of entries.values()) {
+          if (entry.kind !== kind) continue
+          const replacement = makeAnimatedAssetEntry(entry.kind, assets.get(entry.kind)!)
+          replacement.group.scale.copy(entry.group.scale)
+          group.remove(entry.group)
+          entry.group = replacement.group
+          entry.legs = replacement.legs
+          entry.arms = replacement.arms
+          entry.mixer = replacement.mixer
+          entry.actions = replacement.actions
+          entry.activeAction = undefined
+          group.add(entry.group)
+        }
+      } catch (error) {
+        console.warn(`Could not load forest threat model: ${url}`, error)
+      }
+    }),
+  )
 
   const update = (threats: readonly ForestThreat[], time: number, dt: number) => {
     for (const impact of impacts) {
@@ -307,7 +391,9 @@ export function makeForestThreatView() {
       seen.add(threat.id)
       let entry = entries.get(threat.id)
       if (!entry) {
-        const built = build(threat.kind)
+        const built = assets.has(threat.kind)
+          ? makeAnimatedAssetEntry(threat.kind, assets.get(threat.kind)!)
+          : build(threat.kind)
         const seed = (threat.id * 2654435761) >>> 0
         const jitter = 0.92 + ((seed % 1000) / 1000) * 0.16
         built.group.scale.setScalar(jitter)
@@ -318,15 +404,19 @@ export function makeForestThreatView() {
       const moving = threat.state !== 'attack'
       const stride = threat.phase * entry.rate
       const amp = moving ? entry.amplitude : entry.amplitude * 0.15
+      if (entry.mixer) {
+        selectAnimation(entry, threat.state)
+        entry.mixer.update(dt)
+      }
       entry.legs.forEach((leg, index) => {
         const offset = swing[index % 4] * Math.PI * 0.5
         leg.rotation.x = Math.sin(stride + offset) * amp
       })
-      entry.arms.forEach((arm, index) => {
+      if (!entry.mixer) entry.arms.forEach((arm, index) => {
         const base = threat.kind === 'zombie' ? -1.28 : 0
         arm.rotation.x = base + (moving ? Math.sin(stride * 0.5 + index * Math.PI) * 0.14 : Math.sin(time * 5) * 0.08)
       })
-      const bounce = moving ? Math.abs(Math.sin(stride)) * (threat.kind === 'giant' ? 0.12 : 0.05) : 0
+      const bounce = moving ? Math.abs(Math.sin(stride || threat.phase * 5)) * (threat.kind === 'giant' ? 0.12 : 0.035) : 0
       entry.group.position.set(threat.x, threat.y + bounce, threat.z)
       entry.group.rotation.y = -threat.heading
       entry.group.rotation.x = threat.state === 'attack' ? Math.sin(threat.phase * 7) * 0.07 : 0
@@ -363,5 +453,5 @@ export function makeForestThreatView() {
     }
   }
 
-  return { group, update, clear, impact }
+  return { group, update, clear, impact, assetsReady }
 }

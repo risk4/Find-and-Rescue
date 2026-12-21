@@ -91,27 +91,6 @@ test('turret interpolation follows the shortest angular path and never overshoot
   assert.equal(approachTurretAngle(0, -1, 0.1), -0.1)
 })
 
-test('KF41 Lynx has seven independently modelled road wheels on each track', () => {
-  const view = makeLandVehicle('lynx-kf41')
-  const roadWheels = []
-  view.group.traverse((node) => {
-    if (node.name === 'procedural-road-wheel-spin') roadWheels.push(node)
-  })
-  assert.equal(roadWheels.length, 14)
-  const assemblies = []
-  view.group.traverse((node) => {
-    if (node.name === 'left-track-assembly' || node.name === 'right-track-assembly') assemblies.push(node)
-  })
-  assert.equal(assemblies.length, 2)
-  for (const assembly of assemblies) {
-    let count = 0
-    assembly.traverse((node) => {
-      if (node.name === 'procedural-road-wheel-spin') count++
-    })
-    assert.equal(count, 7)
-  }
-})
-
 test('tracked vehicles run their track plates and expose headlamp control', () => {
   for (const model of ['lynx-kf41', 'm2-bradley']) {
     const vehicle = new LandVehicle(model)

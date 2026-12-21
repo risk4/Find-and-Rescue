@@ -24,6 +24,12 @@ import { loftData, makeTrackPath, type LoftSection, type TrackPath, type TrackPo
 
 const TAU = Math.PI * 2
 
+/** Move an angle toward a target along the shortest arc without overshooting. */
+export function approachTurretAngle(current: number, target: number, maxStep: number) {
+  const delta = Math.atan2(Math.sin(target - current), Math.cos(target - current))
+  return current + Math.max(-maxStep, Math.min(maxStep, delta))
+}
+
 const palette: Record<LandVehicleModel, number> = {
   f150: 0x7d8a76,
   humvee: 0x6b6f4c,
@@ -318,6 +324,7 @@ function trackRig(
   roadWheels: number,
 ): TrackRig {
   const group = new Group()
+  group.name = side < 0 ? 'left-track-assembly' : 'right-track-assembly'
   group.position.set(x, 0, 0)
   parent.add(group)
   const thickness = 0.055
@@ -347,6 +354,7 @@ function trackRig(
     const z = -span + (i * 2 * span) / (roadWheels - 1)
     mount.position.set(0, baseY, z)
     const w = wheel(materials, radius, width * 0.7, 'steel')
+    w.group.name = 'procedural-road-wheel-spin'
     mount.add(w.group)
     group.add(mount)
     wheels.push({ mount, spin: w.group, radius, z, base: baseY })
@@ -947,9 +955,8 @@ export function makeLandVehicle(model: LandVehicleModel) {
         // Imported tracked GLBs are rotated by PI around Y so their +Z axis
         // becomes the simulation's forward (-Z) axis.
         const desired = target ? Math.atan2(dx, dz) - turretBaseRotation : 0
-        const error = Math.atan2(Math.sin(desired - turretAngle), Math.cos(desired - turretAngle))
         const maxStep = 1.8 * Math.max(0, Math.min(0.05, dt))
-        turretAngle += Math.max(-maxStep, Math.min(maxStep, error))
+        turretAngle = approachTurretAngle(turretAngle, desired, maxStep)
         turretPivot.rotation.y = turretBaseRotation + turretAngle
       }
       for (const corner of built.corners) {

@@ -337,7 +337,9 @@ function trackRig(
 
   const half = length / 2 - endRadius
   const wheels: TrackRig['wheels'] = []
-  const radius = 0.29
+  // Slightly larger road wheels give the Lynx/Bradley running gear a more
+  // believable road-wheel-to-sprocket proportion.
+  const radius = 0.32
   const baseY = thickness + radius
   const span = half - 0.6
   for (let i = 0; i < roadWheels; i++) {
@@ -598,6 +600,8 @@ type TrackedKit = {
   glacisTilt: number
   /** Front-right powerpack with the troop compartment behind, as on the Lynx and the Bradley. */
   engineFront?: boolean
+  /** KF41 Lynx uses seven road wheels per side; Bradley uses six. */
+  roadWheels?: number
 }
 
 function trackedBase(m: Materials, kit: TrackedKit) {
@@ -642,7 +646,7 @@ function trackedBase(m: Materials, kit: TrackedKit) {
     box(group, m.steelDark, 0.26, 0.04, 0.12, -0.72 + i * 0.3, kit.turretBase + 0.07, kit.noseZ + 1.6, 0.01)
   }
   for (const side of [-1, 1] as const) {
-    tracks.push(trackRig(group, m, side, side * kit.trackX, kit.trackWidth, kit.trackLength, 6))
+    tracks.push(trackRig(group, m, side, side * kit.trackX, kit.trackWidth, kit.trackLength, kit.roadWheels ?? 6))
   }
   // Turret skin; the weapons themselves are added per model.
   skin(group, m.hullPaint, kit.turret, { ring: 18, camo: 1 })
@@ -678,6 +682,7 @@ function lynx(m: Materials): Built {
     tailZ: 3.72,
     glacisTilt: 0.38,
     engineFront: true,
+    roadWheels: 7,
   })
   // Flat modular side armour and wedge-shaped cheek panels around the Lance turret.
   for (const side of [-1, 1]) {
@@ -783,7 +788,8 @@ export function makeLandVehicle(model: LandVehicleModel) {
   let turretPivot: Group | null = null
   let turretBaseRotation = 0
   let turretAngle = 0
-  let turretScanPhase = 0
+  const turretTargetLocal = new Vector3()
+  const turretWorldPosition = new Vector3()
   const assetNames: Partial<Record<LandVehicleModel, string>> = {
     humvee: 'russian_gaz_tigr.glb',
     'lynx-kf41': 'kf41_lynx_prototype_armored_warfare.glb',
@@ -924,16 +930,26 @@ export function makeLandVehicle(model: LandVehicleModel) {
     setHeadlights(strength: number) {
       lamp.intensity = 260 * Math.max(0, Math.min(1, strength))
     },
-    update(vehicle: LandVehicle, _target?: { x: number; z: number } | null) {
+    update(vehicle: LandVehicle, target?: { x: number; z: number; y?: number } | null, dt = 1 / 60) {
       group.position.copy(vehicle.position)
       group.quaternion.copy(vehicle.attitude)
-      // Decorative scan only: do not bind this visual pivot to threat coordinates
-      // or weapon targeting. The turret gently sweeps around its neutral heading.
-      if (turretPivot) {
-        turretScanPhase += 0.006
-        const scan = Math.sin(turretScanPhase) * 0.28
-        const delta = scan - turretAngle
-        turretAngle += Math.max(-1.2 * Math.PI / 180, Math.min(1.2 * Math.PI / 180, delta))
+      // Aim the imported turret in its parent's local space. This accounts for
+      // the GLB's axis correction, vehicle heading, suspension attitude and any
+      // nested model transforms instead of treating world yaw as local yaw.
+      if (turretPivot?.parent) {
+        const parent = turretPivot.parent
+        parent.updateWorldMatrix(true, false)
+        turretPivot.getWorldPosition(turretWorldPosition)
+        turretTargetLocal.set(target?.x ?? turretWorldPosition.x, target?.y ?? turretWorldPosition.y, target?.z ?? turretWorldPosition.z)
+        parent.worldToLocal(turretTargetLocal)
+        const dx = turretTargetLocal.x - turretPivot.position.x
+        const dz = turretTargetLocal.z - turretPivot.position.z
+        // Imported tracked GLBs are rotated by PI around Y so their +Z axis
+        // becomes the simulation's forward (-Z) axis.
+        const desired = target ? Math.atan2(dx, dz) - turretBaseRotation : 0
+        const error = Math.atan2(Math.sin(desired - turretAngle), Math.cos(desired - turretAngle))
+        const maxStep = 1.8 * Math.max(0, Math.min(0.05, dt))
+        turretAngle += Math.max(-maxStep, Math.min(maxStep, error))
         turretPivot.rotation.y = turretBaseRotation + turretAngle
       }
       for (const corner of built.corners) {

@@ -123,7 +123,7 @@ export interface ForestThreatEvent {
   count?: number
 }
 
-export const forestBounds = { x: 145, z: 395 }
+export const forestBounds = { x: 2000, z: 2000 }
 export const forestMissionSeconds = 120
 export const maxForestThreats = 18
 
@@ -173,6 +173,11 @@ export class ForestThreats {
     this.nextId = 1
     this.rng = randomStream(this.seed)
     this.damageScale = Math.max(0.25, Math.min(2.5, damageScale))
+  }
+
+  /** Resolve a close-quarters vehicle impact using the same health/removal rules as gunfire. */
+  ram(id: number, damage: number): ForestThreatEvent | null {
+    return this.hit(id, damage)
   }
 
   /** Discrete hit volumes consumed by the shared tracer sweep. */

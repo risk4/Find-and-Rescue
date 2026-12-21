@@ -17,3 +17,32 @@ export function groundHeight(x: number, z: number) {
   const ridge = smoothstep(160, 760, Math.hypot(x, z)) * side * (12 + 4 * Math.sin(x * 0.01) * Math.cos(z * 0.008))
   return side * rolling + ridge
 }
+
+/** 1 on the packed-dirt trail, fading to 0 on the loose forest floor. */
+export function trailBlend(x: number) {
+  return 1 - smoothstep(4.2, 7.5, Math.abs(x))
+}
+
+/** Damp hollows where mud collects: 0 (firm) to 1 (soft), deterministic in x/z. */
+function softness(x: number, z: number) {
+  const a = 0.5 + 0.5 * Math.sin(x * 0.071 + z * 0.053 + 1.2)
+  const b = 0.5 + 0.5 * Math.sin(z * 0.043 - x * 0.037 + 0.4)
+  return smoothstep(0.25, 0.9, a * b * 1.35)
+}
+
+/**
+ * Tyre/track friction coefficient of the ground (before weather and vehicle
+ * multipliers). Packed trail soil bites well; leaf litter and mud do not.
+ */
+export function surfaceGrip(x: number, z: number) {
+  const trail = trailBlend(x)
+  const floor = 0.64 - 0.16 * softness(x, z)
+  return floor + (0.86 - floor) * trail
+}
+
+/** Rolling-resistance coefficient: low on the trail, high in soft forest soil. */
+export function surfaceDrag(x: number, z: number) {
+  const trail = trailBlend(x)
+  const floor = 0.085 + 0.05 * softness(x, z)
+  return floor + (0.032 - floor) * trail
+}

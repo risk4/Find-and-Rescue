@@ -37,7 +37,7 @@ const forestHelpHtml = [
   '</ul>',
   '<h3>Kendaraan &amp; cuaca hutan</h3>',
   '<ul>',
-  '<li><b>Ford F-150</b> cepat tetapi tak bersenjata · <b>Humvee</b>, <b>BMP-3</b>, <b>Lynx KF41</b>, dan <b>M2 Bradley</b> bersenjata.</li>',
+  '<li><b>Ford F-150</b> cepat tetapi tak bersenjata · <b>Humvee</b>, <b>Lynx KF41</b>, dan <b>M2 Bradley</b> bersenjata.</li>',
   '<li><b>Cerah</b>, <b>Gelap berawan</b>, <b>Kabut</b>, dan <b>Bersalju</b> bisa diganti kapan saja lewat tombol Setelan.</li>',
   '<li>Jika integritas kendaraan habis, eksplorasi berakhir. Asap muncul saat kendaraan mulai rusak parah.</li>',
   '</ul>',
@@ -166,7 +166,7 @@ export class ForestHud {
       ? stats.kills > 0
         ? 'Hutan aman untuk rombongan berikutnya. Ancaman yang berhasil dihentikan tercatat pada ringkasan ini.'
         : 'Eksplorasi berhasil tanpa bergantung pada senjata. Coba kendaraan tempur untuk menghadapi ancaman hutan.'
-      : 'Pilih Humvee, BMP-3, Lynx KF41, atau M2 Bradley untuk menghadapi ancaman dengan senjata, atau gunakan F-150 untuk menjauh lebih cepat.'
+      : 'Pilih Humvee, Lynx KF41, atau M2 Bradley untuk menghadapi ancaman dengan senjata, atau gunakan F-150 untuk menjauh lebih cepat.'
     this.summary.hidden = false
     this.restartButton.focus({ preventScroll: true })
   }

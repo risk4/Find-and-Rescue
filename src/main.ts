@@ -1,6 +1,7 @@
 import { pickTarget, type AimEntity } from './rescue/autofire'
 import {
   ACESFilmicToneMapping,
+  BufferGeometry,
   Mesh,
   PCFSoftShadowMap,
   Scene,
@@ -34,6 +35,7 @@ import { Depth } from './depth/depth.ts'
 import { Ocean } from './ocean/grid.ts'
 import { Casings } from './render/casings.ts'
 import { Lens } from './render/post.ts'
+import { renderQuality, renderSize } from './render/quality.ts'
 import { Tracers } from './render/tracers.ts'
 import { TorpedoView } from './render/torpedoes.ts'
 import { DamageSmoke } from './render/damage-smoke.ts'
@@ -41,17 +43,18 @@ import { ForestHud } from './forest/hud.ts'
 import { makeForest } from './render/forest.ts'
 import { makeForestThreatView } from './render/forest-threats.ts'
 import { makeLandVehicle } from './render/land-vehicle.ts'
-import { LandVehicle, type LandVehicleModel } from './simulation/land-vehicle.ts'
+import { LandVehicle, type LandVehicleModel, type LandWorld } from './simulation/land-vehicle.ts'
 import { initialEnvironment } from './simulation/environment.ts'
 import { ForestWeather } from './simulation/forest-weather.ts'
 import {
   ForestThreats,
+  type ForestThreat,
   forestBounds,
   forestMissionSeconds,
   forestThreatSpecs,
 } from './simulation/forest-threats.ts'
 import { Torpedoes } from './simulation/torpedoes.ts'
-import { groundHeight } from './simulation/terrain.ts'
+import { groundHeight, surfaceDrag, surfaceGrip } from './simulation/terrain.ts'
 import { loadMaps, placeHelicopterLights, placeLights, worldUniforms } from './render/world.ts'
 import { Chase } from './simulation/camera.ts'
 import {
@@ -114,10 +117,11 @@ async function launch() {
     powerPreference: 'high-performance',
   })
   const compact = matchMedia('(pointer:coarse)').matches
+  const quality = renderQuality(compact)
   const hdr =
     renderer.extensions.has('EXT_color_buffer_float') ||
     renderer.extensions.has('EXT_color_buffer_half_float')
-  const maps = loadMaps()
+  const maps = loadMaps(renderer.capabilities.getMaxAnisotropy())
   const sound = new StormAudio()
   const world = worldUniforms(await maps)
   const ocean = new Ocean(renderer, world, hdr, compact)
@@ -127,7 +131,14 @@ async function launch() {
   const forest = environment === 'forest' ? makeForest(0x51f0e57, compact) : null
   let landVehicle = environment === 'forest' ? new LandVehicle(initialLandVehicle(options)) : null
   let landView = landVehicle ? makeLandVehicle(landVehicle.model) : null
-  const forestGround = { height: groundHeight }
+  // The ground the vehicle, bullets, casings and camera all share: relief, tyre
+  // friction, rolling resistance and the same trunks and boulders that are drawn.
+  const forestGround: LandWorld = {
+    height: groundHeight,
+    grip: surfaceGrip,
+    drag: surfaceDrag,
+    obstacles: forest?.obstacles,
+  }
   const forestWeather = environment === 'forest' ? new ForestWeather(initialForestWeather(options)) : null
   const forestThreats =
     environment === 'forest'
@@ -178,7 +189,7 @@ async function launch() {
     audioOffset.set(x - camera.camera.position.x, 0, z - camera.camera.position.z).normalize()
     return Math.max(-1, Math.min(1, audioOffset.dot(audioRight)))
   }
-  const post = new Lens(renderer, world, hdr)
+  const post = new Lens(renderer, world, hdr, quality.samples)
   const controls = new Controls(
     canvas,
     camera,
@@ -246,10 +257,10 @@ async function launch() {
   }
   applyWeather()
   function resize() {
-    const w = Math.max(1, innerWidth),
-      h = Math.max(1, innerHeight)
-    const scale = Math.min(devicePixelRatio, Math.sqrt((compact ? 1.31e6 : 2.53e6) / (w * h)))
-    post.resize(Math.round(w * scale), Math.round(h * scale))
+    const w = Math.max(1, innerWidth)
+    const h = Math.max(1, innerHeight)
+    const size = renderSize(w, h, devicePixelRatio, quality)
+    post.resize(size.width, size.height)
     camera.resize(w / h)
   }
   window.addEventListener('resize', resize)
@@ -325,14 +336,16 @@ async function launch() {
   } else if (landVehicle) resetForestGun()
 
   function disposeGroup(root: Group) {
+    const geometries = new Set<BufferGeometry>()
     const materials = new Set<Material>()
     root.traverse((node) => {
       if (!(node instanceof Mesh)) return
-      node.geometry.dispose()
+      geometries.add(node.geometry)
       for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
         materials.add(material)
       }
     })
+    for (const geometry of geometries) geometry.dispose()
     for (const material of materials) material.dispose()
   }
 
@@ -408,8 +421,12 @@ async function launch() {
     replacement.velocity.copy(old.velocity)
     landVehicle = replacement
     landView = makeLandVehicle(next)
+    landView.setHeadlights((1.6 - (forestWeather?.current.sun ?? 2.3)) / 1.3)
     prepareLandView(landView)
     scene.add(landView.group)
+    void landView.modelReady.then(() => {
+      if (landView) prepareLandView(landView)
+    })
     resetForestGun()
   }
 
@@ -512,12 +529,15 @@ async function launch() {
     disposeGroup(landView.group)
     const model = controls.landVehicle
     const replacement = new LandVehicle(model)
-    replacement.position.set(0, 0, 0)
-    replacement.position.y = groundHeight(0, 0)
+    replacement.place(0, 0, 0)
     landVehicle = replacement
     landView = makeLandVehicle(model)
+    landView.setHeadlights((1.6 - (forestWeather?.current.sun ?? 2.3)) / 1.3)
     prepareLandView(landView)
     scene.add(landView.group)
+    void landView.modelReady.then(() => {
+      if (landView) prepareLandView(landView)
+    })
     forestThreats.reset(difficultySettings[controls.difficulty].predatorDamage)
     forestThreatView.clear()
     forestTime = 0
@@ -584,6 +604,8 @@ async function launch() {
           if (dt > 0) forestWeather.update(dt)
           forest?.setWeather(forestWeather.current)
           renderer.toneMappingExposure = forestWeather.current.exposure
+          // Dim, foggy and snowy weather switch the headlamps on to cut through it.
+          landView.setHeadlights((1.6 - forestWeather.current.sun) / 1.3)
         }
         forestHud?.update({
           remaining: Math.max(0, forestMissionSeconds - forestTime),
@@ -595,8 +617,7 @@ async function launch() {
         if (dt > 0) {
           time += dt
           world.uTime.value = time
-          landVehicle.step(dt, controls.sample())
-          landVehicle.position.y = groundHeight(landVehicle.position.x, landVehicle.position.z)
+          landVehicle.step(dt, controls.sample(), forestGround)
           let limited = false
           if (Math.abs(landVehicle.position.x) > forestBounds.x) {
             landVehicle.position.x = Math.sign(landVehicle.position.x) * forestBounds.x
@@ -604,6 +625,12 @@ async function launch() {
           }
           if (Math.abs(landVehicle.position.z) > forestBounds.z) {
             landVehicle.position.z = Math.sign(landVehicle.position.z) * forestBounds.z
+            limited = true
+          }
+          // The collapsed highway bridge is a real boundary, not just scenery.
+          if (Math.abs(landVehicle.position.x) < 9 && Math.abs(landVehicle.position.z) > 1925) {
+            landVehicle.position.z = Math.sign(landVehicle.position.z) * 1925
+            landVehicle.speed = 0
             limited = true
           }
           if (limited) {
@@ -645,6 +672,29 @@ async function launch() {
             }
           }
           const targets = forestThreats?.targets() ?? []
+          if (forestThreats && !forestSummaryShown) {
+            const hitRadius = landVehicle.spec.radius
+            for (const threat of [...forestThreats.list]) {
+              const dx = threat.x - landVehicle.position.x
+              const dz = threat.z - landVehicle.position.z
+              const distance = Math.hypot(dx, dz)
+              const contactRange = hitRadius + forestThreatSpecs[threat.kind].radius
+              if (distance > contactRange) continue
+              const impactSpeed = Math.hypot(landVehicle.velocity.x - threat.vx, landVehicle.velocity.z - threat.vz)
+              const damage = Math.max(18, Math.min(180, impactSpeed * 7 + Math.max(0, landVehicle.spec.mass / 1000) * 10))
+              const event = forestThreats.ram(threat.id, damage)
+              if (!event) continue
+              const killed = event.type === 'killed'
+              forestThreatView?.impact(event.x, event.y, event.z, killed)
+              if (killed) forestKills++
+              sound.beast(killed ? 'dead' : 'hit', threatPan(event.x, event.z), Math.min(1, forestThreatSpecs[threat.kind].height / 5.6))
+              const nx = distance > 0.001 ? dx / distance : 0
+              const nz = distance > 0.001 ? dz / distance : 1
+              threat.x += nx * (contactRange + 0.2)
+              threat.z += nz * (contactRange + 0.2)
+              landVehicle.speed *= 0.82
+            }
+          }
           let firing = controls.firing && !forestSummaryShown
           let aim: ArrayLike<number> | undefined
           if (forestGun && controls.autoFire && forestThreats && !forestSummaryShown) {
@@ -718,7 +768,13 @@ async function launch() {
         if (forestThreats && forestThreatView) {
           forestThreatView.update(forestThreats.list, time, dt)
         }
-        landView.update(landVehicle)
+        const nearestThreat = forestThreats?.list.reduce<ForestThreat | null>((nearest, threat) => {
+          if (!nearest) return threat
+          const d = (threat.x - landVehicle!.position.x) ** 2 + (threat.z - landVehicle!.position.z) ** 2
+          const best = (nearest.x - landVehicle!.position.x) ** 2 + (nearest.z - landVehicle!.position.z) ** 2
+          return d < best ? threat : nearest
+        }, null)
+        landView.update(landVehicle, nearestThreat)
         damageSmoke.update(landVehicle, time, dt)
         effects.update(tracers, dt)
         spentCasings.update(casings)

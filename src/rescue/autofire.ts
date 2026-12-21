@@ -18,6 +18,14 @@ export interface Mount {
   /** Muzzle velocity and tracer travel limit, metres per second and metres. */
   speed: number
   range: number
+  /** Velocity of the shooter; rounds inherit it, so the lead is solved relative to it. */
+  vx?: number
+  vy?: number
+  vz?: number
+  /** Quadratic drag constant in 1/m of the round. */
+  drag?: number
+  /** Traverse and elevation limits relative to the heading; defaults to the fixed deck mount. */
+  arc?: { azimuth: number; depressed: number; raised: number }
 }
 
 export interface Solution {
@@ -129,12 +137,13 @@ export function lead(
   vz: number,
   vy = 0,
 ): { dir: [number, number, number]; distance: number } | null {
-  const v = mount.speed
   const g = TRACER_GRAVITY
+  const drag = mount.drag ?? 0
   let t = 0
   let theta = 0
   let flat = 0
   let azimuth = 0
+  let v = mount.speed
   for (let i = 0; i < 5; i++) {
     const tx = px + vx * t
     const ty = py + vy * t
@@ -144,6 +153,9 @@ export function lead(
     flat = Math.hypot(dx, dz)
     if (flat < 0.5) return null
     const h = ty - mount.y
+    // Air drag lowers the average speed over the flight; use that speed for the arc.
+    const path = flat / Math.cos(theta)
+    v = drag > 0 ? (drag * path * mount.speed) / (Math.exp(drag * path) - 1) : mount.speed
     const disc = v ** 4 - g * (g * flat * flat + 2 * h * v * v)
     if (disc < 0) return null
     theta = Math.atan((v * v - Math.sqrt(disc)) / (g * flat))
@@ -199,15 +211,25 @@ export function pickTarget(
   if (candidates.length === 0) return { fire: null, blocked: false }
   for (const { threat, kind, body } of candidates) {
     const [vx, vy, vz] = threatVelocity(threat)
-    const solution = lead(mount, body.x, body.y, body.z, vx, vz, vy)
+    // Rounds carry the shooter's velocity, so aim at the target's motion relative to it.
+    const solution = lead(
+      mount,
+      body.x,
+      body.y,
+      body.z,
+      vx - (mount.vx ?? 0),
+      vz - (mount.vz ?? 0),
+      vy - (mount.vy ?? 0),
+    )
     if (!solution) continue
     const [dx, dy, dz] = solution.dir
     const azimuth = wrap(Math.atan2(dx, -dz) - mount.heading)
     const elevation = Math.asin(dy)
+    const arc = mount.arc ?? ARC
     if (
-      Math.abs(azimuth) <= ARC.azimuth &&
-      elevation >= ARC.depressed &&
-      elevation <= ARC.raised
+      Math.abs(azimuth) <= arc.azimuth &&
+      elevation >= arc.depressed &&
+      elevation <= arc.raised
     ) {
       return {
         fire: {

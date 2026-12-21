@@ -9,6 +9,8 @@ const zoomSpan = Math.log(farRange / nearRange)
 export type CameraSurface = {
   height(x: number, z: number): number
   rogue?: { height(x: number, z: number): number }
+  /** Solid trunks and boulders the camera must not sit behind or inside. */
+  obstacles?: { clearFraction(ax: number, az: number, bx: number, bz: number, radius?: number): number }
 }
 
 export class Chase {
@@ -26,6 +28,7 @@ export class Chase {
   private started = false
   private scale = 1
   private currentScale = 1
+  private occlusion = 1
 
   resize(aspect: number) {
     this.camera.aspect = aspect
@@ -86,8 +89,17 @@ export class Chase {
     const a = this.currentYaw - this.track
     const d = this.currentRange * clamp(0.52 / camera.aspect, 1, 1.5) * this.currentScale
     const dist = d * Math.cos(this.currentTilt)
-    const x = boat.position.x + dist * Math.sin(a)
-    const z = boat.position.z + dist * Math.cos(a)
+    let x = boat.position.x + dist * Math.sin(a)
+    let z = boat.position.z + dist * Math.cos(a)
+    if (sea?.obstacles) {
+      // Pull the camera in front of any trunk between it and the vehicle, fast
+      // when something steps in the way and slowly when the view reopens.
+      const clear = sea.obstacles.clearFraction(boat.position.x, boat.position.z, x, z, 0.7)
+      const wanted = this.started ? clear : Math.max(0.3, clear)
+      this.occlusion = damp(this.occlusion, Math.max(0.3, wanted), wanted < this.occlusion ? 16 : 2.2, dt)
+      x = boat.position.x + (x - boat.position.x) * this.occlusion
+      z = boat.position.z + (z - boat.position.z) * this.occlusion
+    } else this.occlusion = 1
     const carrier = sea?.rogue?.height(boat.position.x, boat.position.z) ?? 0
     const base = boat.position.y - carrier
     if (!this.started) this.height = base

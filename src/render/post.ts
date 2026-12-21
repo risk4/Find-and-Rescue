@@ -36,11 +36,15 @@ export class Lens {
   private iris = { value: 1 }
   private shadow = 0
 
-  constructor(renderer: WebGLRenderer, world: World, hdr: boolean) {
+  constructor(renderer: WebGLRenderer, world: World, hdr: boolean, samples = 2) {
     this.renderer = renderer
     this.world = world
     const type = hdr ? HalfFloatType : UnsignedByteType
-    this.frame = new WebGLRenderTarget(1, 1, { type, depthBuffer: true, samples: 4 })
+    this.frame = new WebGLRenderTarget(1, 1, {
+      type,
+      depthBuffer: true,
+      samples: Math.max(0, Math.min(samples, renderer.capabilities.maxSamples)),
+    })
     this.pyramid = Array.from(
       { length: 5 },
       () => new WebGLRenderTarget(1, 1, { type, depthBuffer: false }),

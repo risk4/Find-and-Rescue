@@ -41,6 +41,10 @@ export interface GunSpec {
   tone: number
   /** Visible spent cartridge and ejection-port behaviour. */
   casing: CasingSpec
+  /** Quadratic air drag constant in 1/m (deceleration = drag * v²). Absent means no drag. */
+  drag?: number
+  /** Rounds leave with the carrier's own velocity added to the muzzle velocity. */
+  inherit?: boolean
 }
 
 export interface BoatLights {

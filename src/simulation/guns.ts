@@ -23,6 +23,8 @@ export interface Tracer {
   width: number
   /** Ballistic damage used by hard targets. Light rounds score one point. */
   damage?: number
+  /** Quadratic air drag constant in 1/m. */
+  drag?: number
   /** Water ricochet can happen only once. */
   ricochets?: number
   /** Seeded at firing time so skip behavior stays deterministic. */
@@ -50,6 +52,19 @@ export interface SpentCasing {
   phaseZ: number
 }
 
+/** Anything solid that can stop a round: reports where along a segment it is struck, or -1. */
+export interface TracerSolids {
+  strike(
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    ground: (x: number, z: number) => number,
+  ): number
+}
+
 export const TRACER_GRAVITY = 9.81
 export const CASING_GRAVITY = 9.81
 export const CASING_LIFE = 2.8
@@ -63,6 +78,8 @@ export class Gun {
   shots = 0
   readonly muzzle = new Vector3()
   readonly shotDirection = new Vector3(0, 0, -1)
+  /** Extra cone half-angle in radians from vehicle motion, set by the caller each frame. */
+  extraSpread = 0
   private readonly rand: () => number
   private readonly casingRand: () => number
   private readonly casingPort = new Vector3()
@@ -108,7 +125,7 @@ export class Gun {
     const spec = this.spec
     craft.local(this.muzzle, spec.muzzle[0], spec.muzzle[1], spec.muzzle[2])
     const angle = this.rand() * TAU
-    const radius = Math.sqrt(this.rand()) * spec.spread
+    const radius = Math.sqrt(this.rand()) * (spec.spread + this.extraSpread)
     const [dx, dy, dz] = spec.direction
     if (aim) {
       // Scatter inside the cone around the commanded direction.
@@ -128,15 +145,20 @@ export class Gun {
         .applyQuaternion(craft.attitude)
     }
     const speed = spec.speed
+    // A round keeps the momentum of the vehicle that fired it.
+    const carried = spec.inherit && craft.velocity ? craft.velocity : null
+    const drag = spec.drag ?? 0
     out.push({
       x: this.muzzle.x,
       y: this.muzzle.y,
       z: this.muzzle.z,
-      vx: this.shotDirection.x * speed,
-      vy: this.shotDirection.y * speed,
-      vz: this.shotDirection.z * speed,
+      vx: this.shotDirection.x * speed + (carried?.x ?? 0),
+      vy: this.shotDirection.y * speed + (carried?.y ?? 0),
+      vz: this.shotDirection.z * speed + (carried?.z ?? 0),
       age: 0,
-      life: spec.range / speed,
+      // With drag the round slows, so covering the range takes longer than range / speed.
+      life: drag > 0 ? (Math.exp(drag * spec.range) - 1) / (drag * speed) : spec.range / speed,
+      drag: drag > 0 ? drag : undefined,
       width: spec.width,
       damage: 1 + Math.round(spec.tone * 3),
       ricochetRoll: this.rand(),
@@ -306,6 +328,7 @@ export function stepTracers(
   sea: Pick<Sea, 'height'>,
   impact?: TracerImpact,
   targets?: TracerTargets,
+  solids?: TracerSolids,
 ) {
   if (!(dt > 0) || tracers.length === 0) return
   let alive = 0
@@ -315,6 +338,13 @@ export function stepTracers(
     const oldY = t.y
     const oldZ = t.z
     t.age += dt
+    if (t.drag) {
+      // Implicit step of dv/dt = -k v², stable at any frame length.
+      const slow = 1 / (1 + t.drag * Math.hypot(t.vx, t.vy, t.vz) * dt)
+      t.vx *= slow
+      t.vy *= slow
+      t.vz *= slow
+    }
     t.vy -= TRACER_GRAVITY * dt
     const x = oldX + t.vx * dt
     const y = oldY + t.vy * dt
@@ -332,6 +362,24 @@ export function stepTracers(
       }
     }
     const wetFraction = waterFraction(oldX, oldY, oldZ, x, y, z, sea)
+    // Trunks and boulders stop a round that reaches them before anything else.
+    const solidFraction = solids ? solids.strike(oldX, oldY, oldZ, x, y, z, sea.height) : -1
+    if (
+      solidFraction >= 0 &&
+      solidFraction < targetFraction &&
+      (wetFraction < 0 || solidFraction < wetFraction)
+    ) {
+      impact?.(
+        oldX + (x - oldX) * solidFraction,
+        oldY + (y - oldY) * solidFraction,
+        oldZ + (z - oldZ) * solidFraction,
+        t.vx,
+        t.vy,
+        t.vz,
+        t.width,
+      )
+      continue
+    }
     if (hitTarget && targetFraction <= (wetFraction < 0 ? Infinity : wetFraction)) {
       const hx = oldX + (x - oldX) * targetFraction
       const hy = oldY + (y - oldY) * targetFraction

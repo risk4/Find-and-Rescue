@@ -1,9 +1,11 @@
 import {
   BackSide,
+  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
   Color,
+  CylinderGeometry,
   DirectionalLight,
   DoubleSide,
   DynamicDrawUsage,
@@ -26,9 +28,10 @@ import {
   SRGBColorSpace,
   Vector3,
 } from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Tree } from '@dgreenheck/ez-tree'
 import { groundHeight } from '../simulation/terrain.ts'
+import { generateForestLayout, makeObstacleField, type TreeDetail } from '../simulation/forest-layout.ts'
 import { forestWeatherParams, forestWeatherSpecs, type ForestWeatherParams } from '../simulation/forest-weather.ts'
 
 function seeded(seed: number) {
@@ -141,23 +144,14 @@ function makeTreeOptions(preset: string): Tree['options'] {
 // let us apply detail and seed changes before the first generate call.
 const presetCache = new Map<string, Tree['options']>()
 
-type Detail = 'near' | 'far'
-
-type Species = { preset: string; scale: number; weight: number }
-// Scaled from the generator's unit-sized presets to real forest heights (roughly 17-21 m).
-const species: Species[] = [
-  { preset: 'Oak Medium', scale: 0.3, weight: 0.27 },
-  { preset: 'Pine Medium', scale: 0.42, weight: 0.25 },
-  { preset: 'Aspen Medium', scale: 0.26, weight: 0.28 },
-  { preset: 'Ash Medium', scale: 0.26, weight: 0.2 },
-]
+type Detail = TreeDetail
 
 export function makeForest(seed = 1, compact = false) {
   const group = new Group()
   const rand = seeded(seed)
   const horizon = new Color(0xd1ded7)
   const sky = new Color(0x4f86c0)
-  const fog = new Fog(horizon, 85, 900)
+  const fog = new Fog(horizon, 220, 4200)
   let weather = forestWeatherParams(forestWeatherSpecs.clear)
 
   // Sky dome follows the player so the horizon never clips the camera frustum.
@@ -170,7 +164,7 @@ export function makeForest(seed = 1, compact = false) {
     uSunDisk: { value: 1 },
   }
   const skyDome = new Mesh(
-    new SphereGeometry(1500, 32, 16),
+    new SphereGeometry(5000, 32, 16),
     new ShaderMaterial({
       side: BackSide,
       depthWrite: false,
@@ -222,21 +216,24 @@ export function makeForest(seed = 1, compact = false) {
 
   // Forest floor and dirt trail.
   const groundMap = groundTexture()
-  const groundGeometry = new PlaneGeometry(1700, 1700, 128, 128)
+  const groundGeometry = new PlaneGeometry(5200, 5200, 256, 256)
   groundGeometry.rotateX(-Math.PI / 2)
   const groundPositions = groundGeometry.attributes.position
   for (let i = 0; i < groundPositions.count; i++) {
     groundPositions.setY(i, groundHeight(groundPositions.getX(i), groundPositions.getZ(i)))
   }
   groundGeometry.computeVertexNormals()
-  const ground = new Mesh(groundGeometry, new MeshStandardMaterial({ map: groundMap, roughness: 1 }))
+  const ground = new Mesh(groundGeometry, new MeshStandardMaterial({ map: groundMap, bumpMap: groundMap, bumpScale: 2.2, roughness: 0.98 }))
   ground.receiveShadow = true
   group.add(ground)
 
+  const roadMap = roadTexture()
   const road = new Mesh(
-    new PlaneGeometry(9.5, 1500),
+    new PlaneGeometry(9.5, 5000),
     new MeshStandardMaterial({
-      map: roadTexture(),
+      map: roadMap,
+      bumpMap: roadMap,
+      bumpScale: 3,
       roughness: 0.95,
       polygonOffset: true,
       polygonOffsetFactor: -2,
@@ -248,18 +245,46 @@ export function makeForest(seed = 1, compact = false) {
   road.receiveShadow = true
   group.add(road)
 
-  // Distant forested ridges fade into the mist.
-  const hillGeometry = new SphereGeometry(1, 20, 10)
+  // A continuous distant ridge makes the edge of the playable valley readable.
+  const hillGeometry = new SphereGeometry(1, 32, 16)
   const hillMaterial = new MeshStandardMaterial({ color: 0x45604c, roughness: 1 })
-  for (let i = 0; i < 16; i++) {
-    const angle = (i / 16) * Math.PI * 2 + rand() * 0.35
-    const distance = 800 + rand() * 260
-    const width = 150 + rand() * 150
+  for (let i = 0; i < 32; i++) {
+    const angle = (i / 32) * Math.PI * 2
+    const distance = 2180 + rand() * 70
+    const width = 190 + rand() * 150
     const hill = new Mesh(hillGeometry, hillMaterial)
-    hill.scale.set(width, 45 + rand() * 75, width * (0.7 + rand() * 0.5))
-    hill.position.set(Math.cos(angle) * distance, -14, Math.sin(angle) * distance)
-    hill.rotation.y = rand() * Math.PI
+    hill.scale.set(width, 180 + rand() * 100, width * (0.7 + rand() * 0.5))
+    hill.position.set(Math.cos(angle) * distance, 85, Math.sin(angle) * distance)
+    hill.rotation.y = angle + Math.PI / 2
+    hill.castShadow = true
+    hill.receiveShadow = true
     group.add(hill)
+  }
+
+  // A broken bridge and fallen timber visibly close each end of the highway.
+  const barrierMaterial = new MeshStandardMaterial({ color: 0x51483a, roughness: 0.96 })
+  const warningMaterial = new MeshStandardMaterial({ color: 0xb77a24, roughness: 0.8 })
+  for (const end of [-1, 1]) {
+    const z = end * 1940
+    const deck = new Mesh(new BoxGeometry(12, 0.7, 13), barrierMaterial)
+    deck.position.set(0, groundHeight(0, z) + 0.4, z)
+    deck.rotation.y = end * 0.1
+    group.add(deck)
+    const fallen = new Mesh(new CylinderGeometry(0.8, 1.15, 19, 9), barrierMaterial)
+    fallen.rotation.z = Math.PI / 2
+    fallen.rotation.y = end * 0.16
+    fallen.position.set(0, groundHeight(0, z) + 1.2, z - end * 15)
+    fallen.castShadow = true
+    group.add(fallen)
+    for (const side of [-1, 1]) {
+      const stump = new Mesh(new CylinderGeometry(0.65, 0.9, 5.5, 8), barrierMaterial)
+      stump.position.set(side * 7.8, groundHeight(side * 7.8, z) + 2.75, z)
+      stump.rotation.z = side * 0.22
+      group.add(stump)
+      const sign = new Mesh(new BoxGeometry(2.2, 1.3, 0.18), warningMaterial)
+      sign.position.set(side * 5.5, groundHeight(side * 5.5, z) + 2.1, z - end * 2)
+      group.add(sign)
+    }
   }
 
   type Bucket = { matrices: Matrix4[]; bark: Color[]; leaves: Color[]; detail: Detail; shadow: boolean; preset: string; variant: number }
@@ -273,72 +298,55 @@ export function makeForest(seed = 1, compact = false) {
     return bucket
   }
 
-  const totalWeight = species.reduce((sum, s) => sum + s.weight, 0)
-  const pickSpecies = () => {
-    let roll = rand() * totalWeight
-    for (const s of species) {
-      roll -= s.weight
-      if (roll <= 0) return s
-    }
-    return species[species.length - 1]
-  }
-
-  type Band = {
-    x0: number
-    x1: number
-    z0: number
-    z1: number
-    cell: number
-    density: number
-    detail: Detail
-    shadow: boolean
-  }
-  const bands: Band[] = [
-    { x0: 12, x1: 48, z0: -520, z1: 520, cell: 10, density: 0.34, detail: 'near', shadow: true },
-    { x0: 48, x1: 190, z0: -560, z1: 560, cell: 14, density: 0.18, detail: 'far', shadow: false },
-    { x0: 190, x1: 430, z0: -660, z1: 660, cell: 18, density: 0.14, detail: 'far', shadow: false },
-  ]
-  const densityScale = compact ? 0.42 : 1
+  // Trees, bushes and boulders come from the shared layout the physics collides with.
+  const layout = generateForestLayout(seed, compact)
   const dummy = new Object3D()
-  for (const band of bands) {
-    for (const side of [-1, 1]) {
-      for (let z = band.z0; z <= band.z1; z += band.cell) {
-        for (let x = band.x0; x <= band.x1; x += band.cell) {
-          const px = (x + (rand() - 0.5) * band.cell * 0.92) * side
-          const pz = z + (rand() - 0.5) * band.cell * 0.92
-          if (rand() > band.density * densityScale) continue
-          const chosen = pickSpecies()
-          const bucket = bucketFor(chosen.preset, rand() < 0.5 ? 0 : 1, band.detail, band.shadow)
-          const scale = chosen.scale * (0.86 + rand() * 0.34)
-          dummy.position.set(px, groundHeight(px, pz), pz)
-          dummy.rotation.set((rand() - 0.5) * 0.05, rand() * Math.PI * 2, (rand() - 0.5) * 0.05)
-          dummy.scale.setScalar(scale)
-          dummy.updateMatrix()
-          bucket.matrices.push(dummy.matrix.clone())
-          const shade = 0.86 + rand() * 0.14
-          bucket.bark.push(new Color(shade, shade * 0.98, shade * 0.94))
-          const leafShade = 0.82 + rand() * 0.2
-          bucket.leaves.push(new Color(leafShade * (0.92 + rand() * 0.12), leafShade, leafShade * 0.88))
-        }
-      }
-    }
+  const farFieldCount = compact ? 1800 : 5200
+  const farField = new InstancedMesh(
+    new IcosahedronGeometry(1, 1),
+    new MeshStandardMaterial({ color: 0x25402d, roughness: 1 }),
+    farFieldCount,
+  )
+  for (let i = 0; i < farFieldCount; i++) {
+    const angle = rand() * Math.PI * 2
+    const radius = 1050 + Math.sqrt(rand()) * 1500
+    const x = Math.cos(angle) * radius
+    const z = Math.sin(angle) * radius
+    dummy.position.set(x, groundHeight(x, z) + 7, z)
+    dummy.rotation.set(0, rand() * Math.PI * 2, 0)
+    const scale = 8 + rand() * 23
+    dummy.scale.set(scale * (0.55 + rand() * 0.4), scale, scale * (0.55 + rand() * 0.4))
+    dummy.updateMatrix()
+    farField.setMatrixAt(i, dummy.matrix)
+    const shade = 0.72 + rand() * 0.34
+    farField.setColorAt(i, new Color(shade * 0.74, shade, shade * 0.78))
+  }
+  farField.instanceMatrix.needsUpdate = true
+  if (farField.instanceColor) farField.instanceColor.needsUpdate = true
+  farField.receiveShadow = true
+  group.add(farField)
+  const obstacles = makeObstacleField(layout)
+  for (const tree of layout.trees) {
+    const bucket = bucketFor(tree.preset, tree.variant, tree.detail, tree.shadow)
+    dummy.position.set(tree.x, tree.y, tree.z)
+    dummy.rotation.set(tree.tiltX, tree.yaw, tree.tiltZ)
+    dummy.scale.setScalar(tree.scale)
+    dummy.updateMatrix()
+    bucket.matrices.push(dummy.matrix.clone())
+    bucket.bark.push(new Color(tree.bark, tree.bark * 0.98, tree.bark * 0.94))
+    bucket.leaves.push(new Color(tree.leaf[0], tree.leaf[1], tree.leaf[2]))
   }
 
   // Bushes from the same generator fill the trail edges.
   const bushBucket = bucketFor('Bush 2', 0, 'far', true)
-  const bushCount = Math.round((compact ? 26 : 62) * densityScale)
-  for (let i = 0; i < bushCount; i++) {
-    const side = rand() > 0.5 ? 1 : -1
-    const px = side * (7 + rand() * 30)
-    const pz = -520 + rand() * 1040
-    dummy.position.set(px, groundHeight(px, pz), pz)
-    dummy.rotation.set(0, rand() * Math.PI * 2, 0)
-    dummy.scale.setScalar(0.13 + rand() * 0.1)
+  for (const bush of layout.bushes) {
+    dummy.position.set(bush.x, bush.y, bush.z)
+    dummy.rotation.set(0, bush.yaw, 0)
+    dummy.scale.setScalar(bush.scale)
     dummy.updateMatrix()
     bushBucket.matrices.push(dummy.matrix.clone())
     bushBucket.bark.push(new Color(0.85, 0.85, 0.8))
-    const shade = 0.78 + rand() * 0.2
-    bushBucket.leaves.push(new Color(shade * 0.9, shade, shade * 0.82))
+    bushBucket.leaves.push(new Color(bush.leaf[0], bush.leaf[1], bush.leaf[2]))
   }
 
   // Loading an ez-tree preset generates immediately, so reuse one options
@@ -444,24 +452,42 @@ export function makeForest(seed = 1, compact = false) {
   tufts.receiveShadow = true
   group.add(tufts)
 
-  // Scattered mossy boulders along the verges.
-  const rockGeometry = new IcosahedronGeometry(1, 0)
-  const rockMaterial = new MeshStandardMaterial({ color: 0x7c7d77, roughness: 0.95, flatShading: true })
-  const rockCount = compact ? 45 : 110
-  const rocks = new InstancedMesh(rockGeometry, rockMaterial, rockCount)
-  for (let i = 0; i < rockCount; i++) {
-    const side = rand() > 0.5 ? 1 : -1
-    const size = 0.35 + rand() * 1.25
-    const px = side * (6.5 + rand() * 46)
-    const pz = -480 + rand() * 960
-    dummy.position.set(px, groundHeight(px, pz) + size * 0.24, pz)
-    dummy.rotation.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI)
-    dummy.scale.set(size, size * (0.55 + rand() * 0.5), size * (0.7 + rand() * 0.6))
+  // Boulders: lumpy displaced stone, mossy on top, with the exact bounds the physics uses.
+  const rockGeometry = (() => {
+    const base = new IcosahedronGeometry(1, 3)
+    base.deleteAttribute('normal')
+    base.deleteAttribute('uv')
+    const merged = mergeVertices(base, 1e-4)
+    const position = merged.attributes.position
+    const colors = new Float32Array(position.count * 3)
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i)
+      const y = position.getY(i)
+      const z = position.getZ(i)
+      const lump =
+        1 +
+        0.16 * Math.sin(x * 3.1 + z * 2.3) * Math.cos(y * 2.7 - x * 1.9) +
+        0.07 * Math.sin(x * 9.3 + y * 7.1 + z * 8.7)
+      position.setXYZ(i, x * lump, y * lump, z * lump)
+      const top = Math.max(0, Math.min(1, (y - 0.15) * 1.8))
+      colors[i * 3] = 1 - 0.42 * top
+      colors[i * 3 + 1] = 1 - 0.08 * top
+      colors[i * 3 + 2] = 1 - 0.5 * top
+    }
+    merged.setAttribute('color', new BufferAttribute(colors, 3))
+    merged.computeVertexNormals()
+    return merged
+  })()
+  const rockMaterial = new MeshStandardMaterial({ color: 0x8a8b84, vertexColors: true, roughness: 0.93, metalness: 0.02 })
+  const rocks = new InstancedMesh(rockGeometry, rockMaterial, layout.rocks.length)
+  layout.rocks.forEach((rock, i) => {
+    dummy.position.set(rock.x, rock.y, rock.z)
+    dummy.rotation.set(rock.rx, rock.ry, rock.rz)
+    dummy.scale.set(rock.sx, rock.sy, rock.sz)
     dummy.updateMatrix()
     rocks.setMatrixAt(i, dummy.matrix)
-    const shade = 0.72 + rand() * 0.35
-    rocks.setColorAt(i, new Color(shade * 0.95, shade, shade * 0.9))
-  }
+    rocks.setColorAt(i, new Color(rock.shade * 0.95, rock.shade, rock.shade * 0.9))
+  })
   rocks.instanceMatrix.needsUpdate = true
   if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true
   rocks.castShadow = true
@@ -567,5 +593,5 @@ export function makeForest(seed = 1, compact = false) {
     }
   }
 
-  return { group, fog, background: horizon, update, setWeather: applyWeather }
+  return { group, fog, background: horizon, update, setWeather: applyWeather, obstacles, layout }
 }

@@ -1,5 +1,5 @@
 export interface AnnouncementRegion {
-  textContent: string
+  textContent: string | null
 }
 
 type Schedule = (callback: () => void, delay: number) => number

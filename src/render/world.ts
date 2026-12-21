@@ -19,7 +19,7 @@ import steelUrl from '../textures/metal.jpg'
 import type { Helicopter } from '../simulation/helicopter.ts'
 import type { Vessel } from '../simulation/vessel.ts'
 
-export async function loadMaps() {
+export async function loadMaps(maxAnisotropy = 4) {
   const loader = new TextureLoader()
   const [sky, spray, foam, steel] = await Promise.all(
     [skyUrl, sprayUrl, foamUrl, steelUrl].map((url) => loader.loadAsync(url)),
@@ -27,7 +27,7 @@ export async function loadMaps() {
   sky.wrapS = sky.wrapT = ClampToEdgeWrapping
   for (const map of [foam, steel]) {
     map.wrapS = map.wrapT = RepeatWrapping
-    map.anisotropy = 4
+    map.anisotropy = Math.max(1, Math.min(4, maxAnisotropy))
   }
   return { sky, spray, foam, steel }
 }

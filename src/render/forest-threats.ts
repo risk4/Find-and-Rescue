@@ -80,25 +80,36 @@ function leg(parent: Object3D, x: number, hipY: number, z: number, w: number, h:
   return pivot
 }
 
+function smoothLeg(parent: Object3D, x: number, hipY: number, z: number, w: number, h: number, d: number, material: Material) {
+  const pivot = new Group()
+  pivot.position.set(x, hipY, z)
+  const limb = new Mesh(unitSphere, material)
+  limb.scale.set(w * 0.72, h * 0.62, d * 0.78)
+  limb.position.y = -h * 0.38
+  limb.castShadow = true
+  limb.receiveShadow = true
+  pivot.add(limb)
+  parent.add(pivot)
+  return pivot
+}
+
 function makeWolf() {
   const group = new Group()
   const legs: Object3D[] = []
-  part(group, unitBox, materials.wolf, 0.58, 0.55, 1.4, 0, 0.98, 0.05)
-  part(group, unitBox, materials.wolfDark, 0.64, 0.64, 0.52, 0, 1.02, -0.42)
-  part(group, unitBox, materials.wolf, 0.42, 0.4, 0.5, 0, 1.08, -0.95)
-  part(group, unitBox, materials.wolfDark, 0.24, 0.2, 0.38, 0, 1.02, -1.3)
-  part(group, unitCone, materials.wolfDark, 0.12, 0.24, 0.1, -0.15, 1.38, -0.86)
-  part(group, unitCone, materials.wolfDark, 0.12, 0.24, 0.1, 0.15, 1.38, -0.86)
-  part(group, unitBox, materials.wolfDark, 0.13, 0.13, 0.58, 0, 1.0, 0.9, 0.28)
-  part(group, unitBox, materials.eye, 0.045, 0.045, 0.045, -0.13, 1.15, -1.2)
-  part(group, unitBox, materials.eye, 0.045, 0.045, 0.045, 0.13, 1.15, -1.2)
-  for (const [x, z] of [
-    [-0.24, -0.46],
-    [0.24, -0.46],
-    [-0.24, 0.5],
-    [0.24, 0.5],
-  ]) {
-    legs.push(leg(group, x, 0.8, z, 0.16, 0.72, 0.18, materials.wolfDark))
+  // Long, lean torso with a raised shoulder and a tapered canine muzzle.
+  part(group, unitSphere, materials.wolf, 0.34, 0.39, 0.83, 0, 0.98, 0.08)
+  part(group, unitSphere, materials.wolfDark, 0.39, 0.43, 0.48, 0, 1.08, -0.48)
+  part(group, unitSphere, materials.wolf, 0.29, 0.31, 0.36, 0, 1.1, -0.88)
+  part(group, unitSphere, materials.wolfDark, 0.2, 0.17, 0.34, 0, 1.02, -1.12)
+  // Upright, tapered ears and a bushy segmented tail.
+  part(group, unitCone, materials.wolfDark, 0.105, 0.3, 0.1, -0.2, 1.43, -0.72, 0, 0, -0.16)
+  part(group, unitCone, materials.wolfDark, 0.105, 0.3, 0.1, 0.2, 1.43, -0.72, 0, 0, 0.16)
+  part(group, unitSphere, materials.wolfDark, 0.13, 0.13, 0.42, 0, 0.94, 0.88, 0.42)
+  part(group, unitSphere, materials.wolfDark, 0.1, 0.1, 0.24, 0, 0.79, 1.17, 0.55)
+  part(group, unitSphere, materials.eye, 0.035, 0.035, 0.035, -0.18, 1.18, -0.98)
+  part(group, unitSphere, materials.eye, 0.035, 0.035, 0.035, 0.18, 1.18, -0.98)
+  for (const [x, z] of [[-0.22, -0.48], [0.22, -0.48], [-0.22, 0.52], [0.22, 0.52]]) {
+    legs.push(smoothLeg(group, x, 0.78, z, 0.17, 0.72, 0.2, materials.wolfDark))
   }
   return { group, legs, arms: [] as Object3D[], rate: 9.5, amplitude: 0.62 }
 }
@@ -106,22 +117,20 @@ function makeWolf() {
 function makeBear() {
   const group = new Group()
   const legs: Object3D[] = []
-  part(group, unitBox, materials.bear, 1.05, 1.0, 1.9, 0, 1.18, 0.05)
-  part(group, unitSphere, materials.bear, 0.62, 0.5, 0.62, 0, 1.62, -0.5)
-  part(group, unitBox, materials.bear, 0.66, 0.58, 0.56, 0, 1.28, -1.12)
-  part(group, unitBox, materials.bearSnout, 0.36, 0.28, 0.36, 0, 1.16, -1.5)
-  part(group, unitSphere, materials.bear, 0.15, 0.15, 0.1, -0.25, 1.58, -1.05)
-  part(group, unitSphere, materials.bear, 0.15, 0.15, 0.1, 0.25, 1.58, -1.05)
-  part(group, unitSphere, materials.bear, 0.14, 0.14, 0.14, 0, 1.28, -1.72)
-  part(group, unitBox, materials.eye, 0.055, 0.05, 0.05, -0.2, 1.38, -1.38)
-  part(group, unitBox, materials.eye, 0.055, 0.05, 0.05, 0.2, 1.38, -1.38)
-  for (const [x, z] of [
-    [-0.38, -0.62],
-    [0.38, -0.62],
-    [-0.38, 0.66],
-    [0.38, 0.66],
-  ]) {
-    legs.push(leg(group, x, 0.88, z, 0.34, 0.82, 0.4, materials.bear))
+  // Broad shoulder hump, rounded belly, short neck and compact head.
+  part(group, unitSphere, materials.bear, 0.57, 0.62, 0.9, 0, 1.18, 0.1)
+  part(group, unitSphere, materials.bear, 0.59, 0.58, 0.56, 0, 1.48, -0.38)
+  part(group, unitSphere, materials.bear, 0.39, 0.4, 0.42, 0, 1.42, -0.92)
+  part(group, unitSphere, materials.bearSnout, 0.27, 0.23, 0.31, 0, 1.28, -1.2)
+  // Rounded ears, dark nose and subtle eyes.
+  part(group, unitSphere, materials.bear, 0.16, 0.17, 0.14, -0.29, 1.7, -0.82)
+  part(group, unitSphere, materials.bear, 0.16, 0.17, 0.14, 0.29, 1.7, -0.82)
+  part(group, unitSphere, materials.wolfDark, 0.11, 0.085, 0.1, 0, 1.32, -1.46)
+  part(group, unitSphere, materials.eye, 0.035, 0.035, 0.035, -0.23, 1.5, -1.13)
+  part(group, unitSphere, materials.eye, 0.035, 0.035, 0.035, 0.23, 1.5, -1.13)
+  for (const [x, z] of [[-0.38, -0.58], [0.38, -0.58], [-0.4, 0.62], [0.4, 0.62]]) {
+    legs.push(smoothLeg(group, x, 0.88, z, 0.34, 0.82, 0.4, materials.bear))
+    part(group, unitSphere, materials.wolfDark, 0.16, 0.07, 0.2, x, 0.16, z - 0.08)
   }
   return { group, legs, arms: [] as Object3D[], rate: 7.2, amplitude: 0.5 }
 }
@@ -129,26 +138,24 @@ function makeBear() {
 function makeTiger() {
   const group = new Group()
   const legs: Object3D[] = []
-  part(group, unitBox, materials.tiger, 0.72, 0.66, 1.85, 0, 1.08, 0.05)
-  part(group, unitBox, materials.tiger, 0.76, 0.72, 0.56, 0, 1.12, -0.62)
-  part(group, unitBox, materials.tiger, 0.5, 0.46, 0.55, 0, 1.2, -1.2)
-  part(group, unitBox, materials.stripe, 0.3, 0.22, 0.32, 0, 1.12, -1.52)
-  part(group, unitCone, materials.stripe, 0.13, 0.22, 0.1, -0.17, 1.5, -1.1)
-  part(group, unitCone, materials.stripe, 0.13, 0.22, 0.1, 0.17, 1.5, -1.1)
-  for (let i = 0; i < 6; i++) {
-    part(group, unitBox, materials.stripe, 0.76, 0.12, 0.12, 0, 1.34, -0.5 + i * 0.28, 0, 0, 0.03)
-    part(group, unitBox, materials.stripe, 0.1, 0.5, 0.14, -0.36, 1.0, -0.4 + i * 0.27)
-    part(group, unitBox, materials.stripe, 0.1, 0.42, 0.14, 0.36, 1.0, -0.4 + i * 0.27)
+  part(group, unitSphere, materials.tiger, 0.43, 0.42, 0.88, 0, 1.06, 0.08)
+  part(group, unitSphere, materials.tiger, 0.43, 0.46, 0.5, 0, 1.16, -0.52)
+  part(group, unitSphere, materials.tiger, 0.31, 0.32, 0.37, 0, 1.17, -0.96)
+  part(group, unitSphere, materials.stripe, 0.2, 0.16, 0.25, 0, 1.06, -1.22)
+  part(group, unitCone, materials.stripe, 0.12, 0.2, 0.11, -0.2, 1.49, -0.91)
+  part(group, unitCone, materials.stripe, 0.12, 0.2, 0.11, 0.2, 1.49, -0.91)
+  // Narrow curved-looking flank markings, formed from small flattened ellipsoids.
+  for (let i = 0; i < 5; i++) {
+    const z = -0.55 + i * 0.27
+    part(group, unitSphere, materials.stripe, 0.045, 0.3, 0.11, -0.39, 1.1, z, 0, 0, -0.22)
+    part(group, unitSphere, materials.stripe, 0.045, 0.3, 0.11, 0.39, 1.1, z, 0, 0, 0.22)
   }
-  part(group, unitBox, materials.tiger, 0.14, 0.14, 0.96, 0, 1.18, 1.22, -0.28)
-  part(group, unitBox, materials.stripe, 0.15, 0.15, 0.16, 0, 1.32, 1.62)
-  for (const [x, z] of [
-    [-0.3, -0.62],
-    [0.3, -0.62],
-    [-0.3, 0.68],
-    [0.3, 0.68],
-  ]) {
-    legs.push(leg(group, x, 0.86, z, 0.21, 0.8, 0.25, materials.tiger))
+  part(group, unitSphere, materials.tiger, 0.075, 0.075, 0.52, 0, 1.0, 1.22, -0.35)
+  part(group, unitSphere, materials.stripe, 0.09, 0.09, 0.1, 0, 0.82, 1.65)
+  part(group, unitSphere, materials.eye, 0.035, 0.035, 0.035, -0.18, 1.25, -1.08)
+  part(group, unitSphere, materials.eye, 0.035, 0.035, 0.035, 0.18, 1.25, -1.08)
+  for (const [x, z] of [[-0.3, -0.58], [0.3, -0.58], [-0.3, 0.65], [0.3, 0.65]]) {
+    legs.push(smoothLeg(group, x, 0.84, z, 0.22, 0.8, 0.26, materials.tiger))
   }
   return { group, legs, arms: [] as Object3D[], rate: 10, amplitude: 0.66 }
 }

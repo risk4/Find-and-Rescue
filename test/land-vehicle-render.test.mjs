@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Box3, Vector3 } from 'three'
-import { makeLandVehicle } from '../src/render/land-vehicle.ts'
+import { approachTurretAngle, makeLandVehicle } from '../src/render/land-vehicle.ts'
 import { LandVehicle } from '../src/simulation/land-vehicle.ts'
 
 const models = ['f150', 'humvee', 'lynx-kf41', 'm2-bradley']
@@ -58,6 +58,58 @@ test('wheeled vehicles steer, roll and compress their suspension from the physic
   assert.equal(steerers.length, 2, 'only the two front wheels steer')
   assert.ok(tires.every((node) => Number.isFinite(node.parent.rotation.x) && node.parent.rotation.x !== 0), 'wheels spin with the odometer')
   assert.ok(Math.abs(vehicle.wheelUp.reduce((a, b) => a + Math.abs(b), 0)) >= 0)
+})
+
+test('KF41 Lynx has seven independently modelled road wheels on each track', () => {
+  const view = makeLandVehicle('lynx-kf41')
+  const roadWheels = []
+  view.group.traverse((node) => {
+    if (node.name === 'procedural-road-wheel-spin') roadWheels.push(node)
+  })
+  assert.equal(roadWheels.length, 14)
+  const assemblies = []
+  view.group.traverse((node) => {
+    if (node.name === 'left-track-assembly' || node.name === 'right-track-assembly') assemblies.push(node)
+  })
+  assert.equal(assemblies.length, 2)
+  for (const assembly of assemblies) {
+    let count = 0
+    assembly.traverse((node) => {
+      if (node.name === 'procedural-road-wheel-spin') count++
+    })
+    assert.equal(count, 7)
+  }
+})
+
+test('turret interpolation follows the shortest angular path and never overshoots', () => {
+  const current = Math.PI - 0.05
+  const target = -Math.PI + 0.05
+  const next = approachTurretAngle(current, target, 0.02)
+  assert.ok(next > current)
+  assert.ok(next < Math.PI + 0.01)
+  assert.equal(approachTurretAngle(0, 1, 0.1), 0.1)
+  assert.equal(approachTurretAngle(0, -1, 0.1), -0.1)
+})
+
+test('KF41 Lynx has seven independently modelled road wheels on each track', () => {
+  const view = makeLandVehicle('lynx-kf41')
+  const roadWheels = []
+  view.group.traverse((node) => {
+    if (node.name === 'procedural-road-wheel-spin') roadWheels.push(node)
+  })
+  assert.equal(roadWheels.length, 14)
+  const assemblies = []
+  view.group.traverse((node) => {
+    if (node.name === 'left-track-assembly' || node.name === 'right-track-assembly') assemblies.push(node)
+  })
+  assert.equal(assemblies.length, 2)
+  for (const assembly of assemblies) {
+    let count = 0
+    assembly.traverse((node) => {
+      if (node.name === 'procedural-road-wheel-spin') count++
+    })
+    assert.equal(count, 7)
+  }
 })
 
 test('tracked vehicles run their track plates and expose headlamp control', () => {

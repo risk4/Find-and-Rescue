@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { Vector3 } from 'three'
 import {
   groundHeight,
   streamCenterX,
@@ -21,6 +22,7 @@ import {
   forestWeatherSpecs,
   isForestWeatherMode,
 } from '../src/simulation/forest-weather.ts'
+import { MudSpray } from '../src/render/mud-spray.ts'
 
 test('forest weather catalogs clear, dark cloudy, fog and snow', () => {
   assert.deepEqual(forestWeatherModes, ['clear', 'cloudy', 'fog', 'snow'])
@@ -89,6 +91,48 @@ test('forest terrain keeps the winding trail corridor level and cuts a left-bank
     }
   }
   assert.ok(maxHeight > 1, 'off-road terrain should not be flat')
+})
+
+test('Mud spray only kicks up on the dirt trail and creek, not on grass', () => {
+  const spray = new MudSpray()
+  const positions = spray.object.geometry.getAttribute('position')
+  const activeDrops = () => {
+    let count = 0
+    for (let i = 0; i < positions.count; i++) {
+      if (positions.getY(i) > -100) count++
+    }
+    return count
+  }
+  const vehicleAt = (x, z, speed = 8) => {
+    const position = new Vector3(x, groundHeight(x, z), z)
+    return {
+      position,
+      velocity: new Vector3(0, 0, speed),
+      heading: 0,
+      speed,
+      spec: { track: 2.4, wheelbase: 4.2 },
+      local(point, lx, ly, lz) {
+        return point.set(position.x + lx, position.y + ly, position.z + lz)
+      },
+    }
+  }
+
+  const grass = vehicleAt(trailCenterX(0) + 30, 0)
+  for (let i = 0; i < 10; i++) spray.update(grass, 0.1)
+  assert.equal(activeDrops(), 0, 'grass does not throw dirt spray')
+
+  const road = vehicleAt(trailCenterX(0), 0)
+  spray.update(road, 0.2)
+  assert.ok(activeDrops() > 0, 'dirt road kicks up mud')
+
+  spray.clear()
+  assert.equal(activeDrops(), 0)
+  const creek = vehicleAt(streamCenterX(0), 0)
+  spray.update(creek, 0.2)
+  assert.ok(activeDrops() > 0, 'creek still splashes water')
+
+  spray.object.geometry.dispose()
+  spray.object.material.dispose()
 })
 
 test('trail deck is level across the winding road and ramps smoothly down to the forest floor', () => {

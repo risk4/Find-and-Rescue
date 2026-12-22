@@ -36,7 +36,7 @@ function makeDropTexture() {
   return tex
 }
 
-/** Wheel & track mud/water splash particles kicked up by moving forest vehicles. */
+/** Wheel & track mud/water splash particles kicked up on the dirt trail and in the creek. */
 export class MudSpray {
   readonly object: Points
   private readonly positions = new Float32Array(MAX_DROPS * 3)
@@ -95,10 +95,11 @@ export class MudSpray {
     if (dt <= 0) return
     const speed = Math.abs(vehicle.speed)
     const onGround = vehicle.position.y - groundHeight(vehicle.position.x, vehicle.position.z) < 0.35
-    if (onGround && speed > 2.2) {
-      const trail = trailBlend(vehicle.position.x, vehicle.position.z)
-      const inCreek = Math.abs(vehicle.position.x - streamCenterX(vehicle.position.z)) < 3.6
-      const rate = Math.min(220, speed * (inCreek ? 16 : trail > 0.25 ? 11 : 6.5))
+    const trail = trailBlend(vehicle.position.x, vehicle.position.z)
+    const inCreek = Math.abs(vehicle.position.x - streamCenterX(vehicle.position.z)) < 3.6
+    // Grass and leaf litter stay clean: only packed dirt and creek water kick up spray.
+    if (onGround && speed > 2.2 && (inCreek || trail > 0.25)) {
+      const rate = Math.min(220, speed * (inCreek ? 16 : 11))
       this.carry += rate * dt
       const emit = Math.min(16, Math.floor(this.carry))
       this.carry -= emit

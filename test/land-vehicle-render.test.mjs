@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { Box3, Vector3 } from 'three'
 import { makeLandVehicle } from '../src/render/land-vehicle.ts'
 import { LandVehicle } from '../src/simulation/land-vehicle.ts'
@@ -59,6 +59,22 @@ test('wheeled vehicles steer, roll and compress their suspension from the physic
   assert.equal(steerers.length, 2, 'only the two front wheels steer')
   assert.ok(tires.every((node) => Number.isFinite(node.parent.rotation.x) && node.parent.rotation.x !== 0), 'wheels spin with the odometer')
   assert.ok(Math.abs(vehicle.wheelUp.reduce((a, b) => a + Math.abs(b), 0)) >= 0)
+})
+
+test('Vehicle GLB assets live under models/vehicles and the loader uses that path', () => {
+  const source = readFileSync(new URL('../src/render/land-vehicle.ts', import.meta.url), 'utf8')
+  assert.match(source, /new URL\(`models\/vehicles\/\$\{assetName\}`, document\.baseURI\)/)
+  const assets = [
+    'russian_gaz_tigr.glb',
+    'kf41_lynx_prototype_armored_warfare.glb',
+    'm2_bradley_ifv.glb',
+  ]
+  for (const asset of assets) {
+    assert.ok(
+      existsSync(new URL(`../models/vehicles/${asset}`, import.meta.url)),
+      `models/vehicles/${asset} exists`,
+    )
+  }
 })
 
 test('imported turret assemblies pivot around the ring and follow the simulation turret yaw', () => {

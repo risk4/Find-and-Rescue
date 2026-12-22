@@ -789,7 +789,7 @@ export function makeLandVehicle(model: LandVehicleModel) {
   const assetName = assetNames[model]
   const modelReady = assetName && typeof document !== 'undefined'
     ? new GLTFLoader()
-        .loadAsync(new URL(`model/${assetName}`, document.baseURI).href)
+        .loadAsync(new URL(`models/vehicles/${assetName}`, document.baseURI).href)
         .then(({ scene: loaded }) => {
           const targetLength = model === 'humvee' ? 5.2 : model === 'lynx-kf41' ? 7.4 : 6.5
           // Sketchfab GLBs contain their axis conversion, but these tracked models

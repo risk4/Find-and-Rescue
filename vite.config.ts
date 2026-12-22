@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
@@ -75,12 +75,9 @@ export default defineConfig({
       apply: 'build',
       writeBundle(options) {
         const out = options.dir ?? resolve(projectRoot, 'dist')
-        const modelOut = resolve(out, 'model')
-        mkdirSync(modelOut, { recursive: true })
-        cpSync(resolve(projectRoot, 'model'), modelOut, { recursive: true })
-        const threatsSrc = resolve(projectRoot, 'models')
-        if (existsSync(threatsSrc)) {
-          cpSync(threatsSrc, resolve(out, 'models'), { recursive: true })
+        const assetsSrc = resolve(projectRoot, 'models')
+        if (existsSync(assetsSrc)) {
+          cpSync(assetsSrc, resolve(out, 'models'), { recursive: true })
         }
         writeFileSync(resolve(projectRoot, 'index.html'), readFileSync(resolve(out, 'index.html')))
       },

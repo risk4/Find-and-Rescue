@@ -204,16 +204,18 @@ export function makeSpinosauruses(world: World, spinosauruses: Spinosauruses) {
   material.side = DoubleSide
   const makeView = (spinosaurus: Spinosaurus): View => {
     const spinosaurusGroup = new Group()
+    const procedural = new Group()
     const body = new Mesh(bodyGeometryShared, material)
     const tail = new Mesh(tailGeometryShared, material)
     body.frustumCulled = false
     tail.frustumCulled = false
     tail.position.z = spinosaurusTailPivot
-    spinosaurusGroup.add(body, tail)
+    procedural.add(body, tail)
+    spinosaurusGroup.add(procedural)
     group.add(spinosaurusGroup)
     return {
       group: spinosaurusGroup,
-      procedural: spinosaurusGroup,
+      procedural,
       imported: null,
       mixer: null,
       tail,

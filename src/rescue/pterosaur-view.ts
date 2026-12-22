@@ -246,6 +246,7 @@ export function makePterosaurs(world: World, pterosaurs: Pterosaurs) {
   material.side = DoubleSide
   const makeView = (pterosaur: Pterosaur): View => {
     const pterosaurGroup = new Group()
+    const procedural = new Group()
     const body = new Mesh(bodyGeometryShared, material)
     const rightWing = new Mesh(wingGeometryShared, material)
     const leftWing = new Mesh(wingGeometryShared, material)
@@ -263,11 +264,12 @@ export function makePterosaurs(world: World, pterosaurs: Pterosaurs) {
       PTEROSAUR_WING_PIVOT.z,
     )
     leftWing.scale.x = -1
-    pterosaurGroup.add(body, rightWing, leftWing)
+    procedural.add(body, rightWing, leftWing)
+    pterosaurGroup.add(procedural)
     group.add(pterosaurGroup)
     return {
       group: pterosaurGroup,
-      procedural: pterosaurGroup,
+      procedural,
       imported: null,
       mixer: null,
       action: null,

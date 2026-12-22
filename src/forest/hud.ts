@@ -1,9 +1,34 @@
+import { streamCenterX, terrainHeight, trailCenterX } from '../simulation/terrain.ts'
+
+export interface ForestHudAmmo {
+  rounds: number
+  magazine: number
+  /** Seconds left before an empty gun is ready again; 0 when not reloading. */
+  reloading: number
+}
+
+export interface ForestHudThreatPoint {
+  x: number
+  z: number
+}
+
 export interface ForestHudState {
   remaining: number
+  totalSeconds?: number
   vehicle: string
   integrity: number
+  fuel?: number
+  speed?: number
+  maxSpeed?: number
+  x?: number
+  z?: number
+  heading?: number
+  paused?: boolean
+  threatPoints?: readonly ForestHudThreatPoint[]
   threats: number
   kills: number
+  /** Ready rounds and reload status of the vehicle's gun; omitted when unarmed. */
+  ammo?: ForestHudAmmo
 }
 
 export interface ForestSummaryStats {
@@ -16,6 +41,10 @@ export interface ForestSummaryStats {
 
 export interface ForestHudActions {
   restart: () => void
+  pause?: () => boolean
+  camera?: () => void
+  siren?: (on: boolean) => void
+  repair?: () => void
 }
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -25,32 +54,77 @@ export function formatForestTime(seconds: number) {
   return `${String(Math.floor(whole / 60)).padStart(2, '0')}:${String(whole % 60).padStart(2, '0')}`
 }
 
+/** Ready rounds or the remaining reload pause, as shown in the forest HUD. */
+export function formatForestAmmo(ammo: ForestHudAmmo) {
+  if (ammo.reloading > 0) {
+    // Round the wait up to tenths so the display never reads "0,0 dtk" while still reloading.
+    const tenths = Math.ceil(ammo.reloading * 10) / 10
+    return `Memuat ${tenths.toFixed(1).replace('.', ',')} dtk`
+  }
+  if (!Number.isFinite(ammo.magazine)) return '∞'
+  return `${Math.max(0, Math.ceil(ammo.rounds))}/${Math.floor(ammo.magazine)}`
+}
+
+export function formatForestFuel(fuel: number) {
+  const safe = Number.isFinite(fuel) ? Math.max(0, Math.min(1, fuel)) : 0
+  return `${Math.round(safe * 100)}%`
+}
+
+export function formatForestProgress(remaining: number, totalSeconds = 120) {
+  const total = Math.max(1, totalSeconds)
+  const elapsed = Math.max(0, Math.min(total, total - Math.max(0, remaining)))
+  return `${Math.round((elapsed / total) * 100)}%`
+}
+
 const forestHelpHtml = [
   '<p>Bertahanlah selama 2 menit di hutan. Gerombolan serigala, beruang, harimau Siberia, zombie, dan raksasa rimba mengejar kendaraan Anda dan menyerang dari jarak dekat. Kendaraan tempur dapat menembak mereka; Ford F-150 tidak bersenjata sehingga harus mengandalkan kecepatan dan jarak.</p>',
   '<h3>Kendali</h3>',
   '<ul>',
   '<li><b>W / S</b> Percepat / rem · <b>A / D</b> Kemudi</li>',
   '<li><b>Q</b> Tembak senjata kendaraan tempur (tahan)</li>',
-  '<li><b>V</b> Tembak otomatis untuk ancaman hutan di depan</li>',
+  '<li><b>V</b> Tembak otomatis untuk ancaman hutan dari segala arah</li>',
   '<li><b>R</b> Reset kamera · <b>H</b> Bantuan · <b>Spasi</b> Jeda</li>',
   '<li><b>M</b> Suara · <b>F</b> Layar penuh</li>',
   '</ul>',
+  '<p>Selongsong bekas memantul dan menggelinding di jalan atau tanah sebelum berhenti.</p>',
   '<h3>Kendaraan &amp; cuaca hutan</h3>',
   '<ul>',
   '<li><b>Ford F-150</b> cepat tetapi tak bersenjata · <b>Humvee</b>, <b>Lynx KF41</b>, dan <b>M2 Bradley</b> bersenjata.</li>',
+  '<li>Amunisi kendaraan tempur terbatas: Humvee 100 butir, Lynx KF41 200 butir, M2 Bradley 300 butir. Jika habis, senjata dimuat ulang otomatis dengan jeda singkat.</li>',
   '<li><b>Cerah</b>, <b>Gelap berawan</b>, <b>Kabut</b>, dan <b>Bersalju</b> bisa diganti kapan saja lewat tombol Setelan.</li>',
   '<li>Jika integritas kendaraan habis, eksplorasi berakhir. Asap muncul saat kendaraan mulai rusak parah.</li>',
   '</ul>',
 ].join('')
+
+const TAU = Math.PI * 2
+const FOREST_MAP_RANGE = 220
+const TOPO_RES = 256
+const TOPO_SPAN = 640
 
 /** Compact forest HUD and the end-of-survival summary. */
 export class ForestHud {
   private readonly root = el('forest-hud')
   private readonly time = el('forest-time')
   private readonly vehicle = el('forest-vehicle')
+  private readonly fuel = el('forest-fuel')
+  private readonly fuelBar = el('forest-fuel-bar')
   private readonly integrity = el('forest-integrity')
+  private readonly integrityBar = el('forest-integrity-bar')
   private readonly threats = el('forest-threats')
   private readonly kills = el('forest-kills')
+  private readonly ammo = el('forest-ammo')
+  private readonly progress = el('forest-progress')
+  private readonly speedoValue = el('forest-speedo-value')
+  private readonly speedoArc = el('forest-speedo-arc')
+  private readonly fuelGaugeFill = el('forest-fuel-gauge-fill')
+  private readonly minimap = el<HTMLCanvasElement>('forest-minimap')
+  private readonly minimapCtx = this.minimap.getContext('2d')
+  private readonly pauseButton = el<HTMLButtonElement>('forest-pause')
+  private readonly fullscreenButton = el<HTMLButtonElement>('forest-fullscreen')
+  private readonly actionCamera = el<HTMLButtonElement>('forest-action-camera')
+  private readonly actionSiren = el<HTMLButtonElement>('forest-action-siren')
+  private readonly actionRepair = el<HTMLButtonElement>('forest-action-repair')
+  private readonly actionHelp = el<HTMLButtonElement>('forest-action-help')
   private readonly summary = el('forest-summary')
   private readonly summaryTitle = el('forest-summary-title')
   private readonly summaryText = el('forest-summary-text')
@@ -65,20 +139,60 @@ export class ForestHud {
   private readonly helpClose = el<HTMLButtonElement>('help-close')
   private readonly actions: ForestHudActions
   private helpOpener: HTMLElement | null = null
+  private sirenOn = false
+  private topoCanvas: HTMLCanvasElement | null = null
+  private topoCtx: CanvasRenderingContext2D | null = null
+  private topoCenterX = 0
+  private topoCenterZ = 0
+  private topoBuilt = false
 
   constructor(actions: ForestHudActions) {
     this.actions = actions
+    for (const button of [
+      this.helpButton,
+      this.helpClose,
+      this.pauseButton,
+      this.fullscreenButton,
+      this.actionCamera,
+      this.actionSiren,
+      this.actionRepair,
+      this.actionHelp,
+    ]) {
+      button.addEventListener('keydown', (event) => {
+        if (event.code === 'Space') event.stopPropagation()
+      })
+    }
     this.restartButton.addEventListener('click', () => {
       this.closeSummary()
       this.actions.restart()
     })
     this.helpButton.addEventListener('click', () => this.toggleHelp())
-    this.helpButton.addEventListener('keydown', (event) => {
-      if (event.code === 'Space') event.stopPropagation()
-    })
     this.helpClose.addEventListener('click', () => this.toggleHelp(false))
-    this.helpClose.addEventListener('keydown', (event) => {
-      if (event.code === 'Space') event.stopPropagation()
+    this.actionHelp.addEventListener('click', () => this.toggleHelp())
+    this.pauseButton.addEventListener('click', () => {
+      if (!this.actions.pause) return
+      this.syncPause(this.actions.pause())
+    })
+    const syncFullscreen = () => {
+      const active = Boolean(document.fullscreenElement)
+      this.fullscreenButton.dataset.active = String(active)
+      this.fullscreenButton.setAttribute('aria-pressed', String(active))
+      this.fullscreenButton.setAttribute('aria-label', active ? 'Keluar layar penuh' : 'Layar penuh')
+    }
+    document.addEventListener('fullscreenchange', syncFullscreen)
+    this.fullscreenButton.addEventListener('click', () => {
+      if (document.fullscreenElement) void document.exitFullscreen()
+      else if (document.fullscreenEnabled) void document.documentElement.requestFullscreen().catch(() => {})
+    })
+    this.actionCamera.addEventListener('click', () => {
+      this.actions.camera?.()
+    })
+    this.actionSiren.addEventListener('click', () => {
+      this.setSiren(!this.sirenOn)
+      this.actions.siren?.(this.sirenOn)
+    })
+    this.actionRepair.addEventListener('click', () => {
+      this.actions.repair?.()
     })
     this.helpPanel.addEventListener('keydown', (event) => {
       if (event.code === 'Space' && event.target !== this.helpClose) event.stopPropagation()
@@ -98,6 +212,18 @@ export class ForestHud {
         if (event.target !== this.restartButton) event.stopPropagation()
       }
     })
+  }
+
+  private setSiren(on: boolean) {
+    this.sirenOn = on
+    this.actionSiren.setAttribute('aria-pressed', String(on))
+  }
+
+  private syncPause(paused: boolean) {
+    this.pauseButton.dataset.paused = String(paused)
+    this.pauseButton.setAttribute('aria-pressed', String(paused))
+    this.pauseButton.setAttribute('aria-label', paused ? 'Lanjutkan permainan' : 'Jeda permainan')
+    this.pauseButton.title = paused ? 'Lanjutkan (Spasi)' : 'Jeda (Spasi)'
   }
 
   private toggleHelp(open = this.helpPanel.hidden) {
@@ -134,16 +260,243 @@ export class ForestHud {
     this.helpPanel.hidden = true
     this.helpButton.setAttribute('aria-expanded', 'false')
     this.helpOpener = null
+    this.ammo.textContent = '—'
+    this.ammo.dataset.state = ''
+    this.setSiren(false)
+    this.actions.siren?.(false)
+    this.syncPause(false)
+  }
+
+  private ensureTopoTile(cx: number, cz: number) {
+    if (
+      this.topoBuilt &&
+      Math.hypot(cx - this.topoCenterX, cz - this.topoCenterZ) < 85
+    ) {
+      return
+    }
+    if (!this.topoCanvas && typeof document !== 'undefined') {
+      this.topoCanvas = document.createElement('canvas')
+      this.topoCanvas.width = TOPO_RES
+      this.topoCanvas.height = TOPO_RES
+      this.topoCtx = this.topoCanvas.getContext('2d')
+    }
+    const ctx = this.topoCtx
+    if (!ctx) return
+    this.topoCenterX = Math.round(cx / 10) * 10
+    this.topoCenterZ = Math.round(cz / 10) * 10
+    this.topoBuilt = true
+
+    const img = ctx.createImageData(TOPO_RES, TOPO_RES)
+    const data = img.data
+    const halfSpan = TOPO_SPAN * 0.5
+    const step = TOPO_SPAN / TOPO_RES
+    for (let iz = 0; iz < TOPO_RES; iz++) {
+      const wz = this.topoCenterZ - halfSpan + (iz + 0.5) * step
+      const roadX = trailCenterX(wz)
+      const creekX = streamCenterX(wz)
+      for (let ix = 0; ix < TOPO_RES; ix++) {
+        const wx = this.topoCenterX - halfSpan + (ix + 0.5) * step
+        const h = terrainHeight(wx, wz)
+        const distRoad = Math.abs(wx - roadX)
+        const distCreek = Math.abs(wx - creekX)
+
+        // Topographic elevation bands + subtle contour lines.
+        const elev = Math.max(0, Math.min(1, (h + 2) / 14))
+        const contourDist = Math.abs(h * 0.45 - Math.round(h * 0.45))
+        const contour = contourDist < 0.085 ? 1 - contourDist / 0.085 : 0
+
+        // Canopy texture clusters outside the cleared trail & creek corridor.
+        const canopyNoise =
+          0.5 +
+          0.5 *
+            Math.sin(wx * 0.34 + wz * 0.27) *
+            Math.cos(wx * 0.19 - wz * 0.39)
+        const cleared = distRoad < 6.4 || distCreek < 4.0
+        const canopy = cleared ? 0.15 : 0.4 + canopyNoise * 0.6
+
+        let r = 13 + elev * 18 + canopy * 14 + contour * 18
+        let g = 34 + elev * 26 + canopy * 34 + contour * 26
+        let b = 22 + elev * 10 + canopy * 12 + contour * 14
+
+        if (distCreek < 3.4) {
+          const waterBlend = 1 - distCreek / 3.4
+          r = r * (1 - waterBlend * 0.75) + 26 * waterBlend * 0.75
+          g = g * (1 - waterBlend * 0.75) + 128 * waterBlend * 0.75
+          b = b * (1 - waterBlend * 0.75) + 148 * waterBlend * 0.75
+        }
+
+        const idx = (iz * TOPO_RES + ix) * 4
+        data[idx] = Math.min(255, Math.max(0, Math.round(r)))
+        data[idx + 1] = Math.min(255, Math.max(0, Math.round(g)))
+        data[idx + 2] = Math.min(255, Math.max(0, Math.round(b)))
+        data[idx + 3] = 255
+      }
+    }
+    ctx.putImageData(img, 0, 0)
+  }
+
+  private drawMinimap(state: ForestHudState) {
+    const ctx = this.minimapCtx
+    if (!ctx) return
+    const size = this.minimap.width
+    const half = size * 0.5
+    const scale = (half - 16) / FOREST_MAP_RANGE
+    const px = state.x ?? 0
+    const pz = state.z ?? 0
+    const heading = state.heading ?? 0
+
+    ctx.clearRect(0, 0, size, size)
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(half, half, half, 0, TAU)
+    ctx.clip()
+
+    const bg = ctx.createRadialGradient(half, half * 0.88, 12, half, half, half)
+    bg.addColorStop(0, '#173827')
+    bg.addColorStop(1, '#091a13')
+    ctx.fillStyle = bg
+    ctx.fillRect(0, 0, size, size)
+
+    this.ensureTopoTile(px, pz)
+    if (this.topoCanvas) {
+      const tilePx = TOPO_SPAN * scale
+      const tileX = half + (this.topoCenterX - TOPO_SPAN * 0.5 - px) * scale
+      const tileY = half + (this.topoCenterZ - TOPO_SPAN * 0.5 - pz) * scale
+      ctx.drawImage(this.topoCanvas, tileX, tileY, tilePx, tilePx)
+    }
+
+    // Winding forest creek along the left valley floor.
+    const zMin = pz - FOREST_MAP_RANGE - 24
+    const zMax = pz + FOREST_MAP_RANGE + 24
+    ctx.strokeStyle = 'rgba(72, 198, 224, 0.72)'
+    ctx.lineWidth = Math.max(2.6, 5.2 * scale)
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.beginPath()
+    for (let wz = zMin; wz <= zMax; wz += 10) {
+      const sx = half + (streamCenterX(wz) - px) * scale
+      const sy = half + (wz - pz) * scale
+      if (wz === zMin) ctx.moveTo(sx, sy)
+      else ctx.lineTo(sx, sy)
+    }
+    ctx.stroke()
+
+    // Winding packed-dirt road corridor.
+    const roadWidth = Math.max(7, 9.8 * scale)
+    ctx.strokeStyle = 'rgba(222, 188, 140, 0.55)'
+    ctx.lineWidth = roadWidth + 2
+    ctx.beginPath()
+    for (let wz = zMin; wz <= zMax; wz += 10) {
+      const rx = half + (trailCenterX(wz) - px) * scale
+      const ry = half + (wz - pz) * scale
+      if (wz === zMin) ctx.moveTo(rx, ry)
+      else ctx.lineTo(rx, ry)
+    }
+    ctx.stroke()
+    ctx.strokeStyle = 'rgba(156, 122, 80, 0.92)'
+    ctx.lineWidth = roadWidth
+    ctx.stroke()
+
+    // Subtle radar rings & crosshairs.
+    ctx.strokeStyle = 'rgba(164, 232, 186, 0.16)'
+    ctx.lineWidth = 1.3
+    for (const r of [0.35, 0.68, 0.96]) {
+      ctx.beginPath()
+      ctx.arc(half, half, half * r, 0, TAU)
+      ctx.stroke()
+    }
+    ctx.beginPath()
+    ctx.moveTo(half, 14)
+    ctx.lineTo(half, size - 14)
+    ctx.moveTo(14, half)
+    ctx.lineTo(size - 14, half)
+    ctx.stroke()
+
+    // Active forest threats as red radar dots.
+    const limit = half - 14
+    for (const t of state.threatPoints ?? []) {
+      let dx = (t.x - px) * scale
+      let dz = (t.z - pz) * scale
+      const dist = Math.hypot(dx, dz)
+      const clamped = dist > limit
+      if (clamped) {
+        const s = limit / dist
+        dx *= s
+        dz *= s
+      }
+      const mx = half + dx
+      const my = half + dz
+      ctx.fillStyle = '#ff4a42'
+      ctx.beginPath()
+      ctx.arc(mx, my, clamped ? 4.4 : 5.8, 0, TAU)
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(255, 74, 66, 0.36)'
+      ctx.lineWidth = 4.5
+      ctx.stroke()
+    }
+
+    // Player chevron at centre rotated by world heading.
+    ctx.save()
+    ctx.translate(half, half)
+    ctx.rotate(heading)
+    ctx.fillStyle = '#ffffff'
+    ctx.strokeStyle = '#07140d'
+    ctx.lineWidth = 2.4
+    ctx.beginPath()
+    ctx.moveTo(0, -13)
+    ctx.lineTo(9, 10)
+    ctx.lineTo(0, 5)
+    ctx.lineTo(-9, 10)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+    ctx.restore()
+
+    ctx.restore()
   }
 
   update(state: ForestHudState) {
+    if (state.paused !== undefined) this.syncPause(state.paused)
     this.time.textContent = formatForestTime(state.remaining)
     this.vehicle.textContent = state.vehicle
+
+    const fuel = Math.max(0, Math.min(1, state.fuel ?? 1))
+    const fuelPct = Math.round(fuel * 100)
+    this.fuel.textContent = `${fuelPct}%`
+    this.fuel.dataset.low = String(fuel < 0.25)
+    this.fuelBar.style.width = `${fuelPct}%`
+    this.fuelGaugeFill.style.height = `${fuelPct}%`
+
     const percent = Math.max(0, Math.min(100, Math.round((1 - state.integrity) * 100)))
     this.integrity.textContent = `${percent}%`
     this.integrity.dataset.level = percent > 60 ? 'ok' : percent > 30 ? 'warn' : 'danger'
+    this.integrityBar.style.width = `${percent}%`
+    this.integrityBar.dataset.level = this.integrity.dataset.level
+
     this.threats.textContent = String(state.threats)
     this.kills.textContent = String(state.kills)
+    this.progress.textContent = formatForestProgress(state.remaining, state.totalSeconds ?? 120)
+
+    const kmh = Math.round((Number.isFinite(state.speed ?? 0) ? Math.abs(state.speed ?? 0) : 0) * 3.6)
+    this.speedoValue.textContent = String(kmh)
+    const maxKmh = Math.max(60, (state.maxSpeed ?? 38) * 3.6)
+    const arc = Math.max(0, Math.min(75, (kmh / maxKmh) * 75))
+    this.speedoArc.style.strokeDasharray = `${arc.toFixed(1)} 100`
+
+    if (state.ammo) {
+      this.ammo.textContent = formatForestAmmo(state.ammo)
+      this.ammo.dataset.state =
+        state.ammo.reloading > 0
+          ? 'reload'
+          : Math.max(0, Math.ceil(state.ammo.rounds)) <= Math.max(0, state.ammo.magazine) * 0.2
+            ? 'low'
+            : ''
+    } else {
+      this.ammo.textContent = '—'
+      this.ammo.dataset.state = ''
+    }
+
+    this.drawMinimap(state)
   }
 
   showSummary(stats: ForestSummaryStats) {

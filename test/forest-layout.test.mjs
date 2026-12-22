@@ -6,7 +6,7 @@ import {
   generateForestLayout,
   makeObstacleField,
 } from '../src/simulation/forest-layout.ts'
-import { groundHeight, surfaceDrag, surfaceGrip, trailBlend } from '../src/simulation/terrain.ts'
+import { groundHeight, surfaceDrag, surfaceGrip, trailBlend, trailCenterX } from '../src/simulation/terrain.ts'
 
 test('forest layout is deterministic per seed and thinner in compact mode', () => {
   const a = generateForestLayout(1234)
@@ -32,9 +32,9 @@ test('the trail stays clear of trunks and every solid obstacle is registered for
   const layout = generateForestLayout(0x51f0e57)
   const field = makeObstacleField(layout)
   for (let z = -480; z <= 480; z += 4) {
-    assert.equal(field.blocked(0, z, 1.3), false, `trail blocked at z=${z}`)
+    assert.equal(field.blocked(trailCenterX(z), z, 1.3), false, `trail blocked at z=${z}`)
   }
-  for (const tree of layout.trees) assert.ok(Math.abs(tree.x) >= 6, 'no trunk on the road')
+  for (const tree of layout.trees) assert.ok(Math.abs(tree.x - trailCenterX(tree.z)) >= 6, 'no trunk on the road')
   const solidRocks = layout.rocks.filter((rock) => rock.solid).length
   assert.equal(layout.obstacles.length, layout.trees.length + solidRocks)
   for (const tree of layout.trees.slice(0, 40)) assert.ok(field.blocked(tree.x, tree.z, 0))
@@ -66,12 +66,13 @@ test('obstacle field finds neighbours, blockage and clear line of sight', () => 
 })
 
 test('surface friction and rolling resistance favour the trail over the forest floor', () => {
-  assert.equal(trailBlend(0), 1)
-  assert.equal(trailBlend(20), 0)
+  assert.equal(trailBlend(0, 0), 1)
+  assert.equal(trailBlend(20, 0), 0)
   for (let z = -300; z <= 300; z += 60) {
-    assert.ok(surfaceGrip(0, z) > surfaceGrip(30, z))
-    assert.ok(surfaceDrag(0, z) < surfaceDrag(30, z))
-    assert.ok(surfaceGrip(30, z) > 0.3 && surfaceGrip(0, z) < 1)
+    const cx = trailCenterX(z)
+    assert.ok(surfaceGrip(cx, z) > surfaceGrip(cx + 30, z))
+    assert.ok(surfaceDrag(cx, z) < surfaceDrag(cx + 30, z))
+    assert.ok(surfaceGrip(cx + 30, z) > 0.3 && surfaceGrip(cx, z) < 1)
   }
   let soft = Infinity
   let firm = -Infinity

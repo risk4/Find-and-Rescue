@@ -1,5 +1,5 @@
 import { Vector3, type Quaternion } from 'three'
-import { randomStream, TAU } from './math.ts'
+import { clamp, damp, randomStream, TAU } from './math.ts'
 import type { GunSpec } from './models.ts'
 import type { Sea } from '../ocean/spectrum.ts'
 
@@ -50,6 +50,16 @@ export interface SpentCasing {
   phaseX: number
   phaseY: number
   phaseZ: number
+  /** Times the case has bounced off solid ground. */
+  bounces?: number
+  /** True once the case has come to rest lying on solid ground. */
+  resting?: boolean
+}
+
+/** Surface under spent brass. Water supplies only height; solid ground adds grip and rolling resistance. */
+export interface CasingSurface extends Pick<Sea, 'height'> {
+  grip?(x: number, z: number): number
+  drag?(x: number, z: number): number
 }
 
 /** Anything solid that can stop a round: reports where along a segment it is struck, or -1. */
@@ -67,13 +77,31 @@ export interface TracerSolids {
 
 export const TRACER_GRAVITY = 9.81
 export const CASING_GRAVITY = 9.81
-export const CASING_LIFE = 2.8
-export const MAX_CASINGS = 96
+/** How long a spent casing stays in the world after ejection, in seconds. */
+export const CASING_LIFE = 14
+// Enough for a full Lynx KF41 belt: 200 rounds at 600 rpm over 20 s, with each
+// case resting for CASING_LIFE seconds before it fades.
+export const MAX_CASINGS = 160
+const CASING_AIR_DRAG = 0.16
+/** Inward normal speed above which a case bounces instead of settling into contact. */
+const CASING_BOUNCE_MIN = 0.7
+/** Ground speed below which a rolling case lies down and comes to rest. */
+const CASING_REST_SPEED = 0.08
+const CASING_MAX_SPIN = 28
+const MAX_CASING_STEP = 1 / 120
 
 // A single belt-feed gun. It owns cadence and muzzle state; the caller owns the
 // projectile pool so rounds stay in flight if the player swaps craft.
 export class Gun {
   readonly spec: GunSpec
+  /** Ready rounds in the magazine or belt; Infinity for guns without a magazine limit. */
+  readonly magazine: number
+  /** Seconds spent reloading an empty magazine. */
+  readonly reloadTime: number
+  /** Rounds left in the ready magazine or belt. */
+  rounds: number
+  /** Seconds remaining before an empty gun is ready again; 0 when not reloading. */
+  reloadRemaining = 0
   cooldown = 0
   shots = 0
   readonly muzzle = new Vector3()
@@ -89,8 +117,16 @@ export class Gun {
 
   constructor(spec: GunSpec, seed = 0x51ed270b) {
     this.spec = spec
+    this.magazine = spec.magazine ?? Infinity
+    this.reloadTime = spec.reload ?? 0
+    this.rounds = this.magazine
     this.rand = randomStream(seed)
     this.casingRand = randomStream(seed ^ 0x9e3779b9)
+  }
+
+  /** True while an empty gun is being reloaded. */
+  get reloading() {
+    return this.reloadRemaining > 0
   }
 
   /** Advance the trigger. Returns the number of rounds fired this tick. */
@@ -104,7 +140,14 @@ export class Gun {
     // barrel's fixed bore, which is how the automatic mode tracks a threat.
     aim?: ArrayLike<number>,
   ) {
-    if (!(dt > 0) || !trigger) {
+    if (!(dt > 0)) return 0
+    if (this.reloadRemaining > 0) {
+      this.reloadRemaining = Math.max(0, this.reloadRemaining - dt)
+      this.cooldown = 0
+      if (this.reloadRemaining > 0) return 0
+      this.rounds = this.magazine
+    }
+    if (!trigger) {
       this.cooldown = 0
       return 0
     }
@@ -112,13 +155,34 @@ export class Gun {
     this.cooldown -= dt
     let fired = 0
     while (this.cooldown <= 0 && fired < 8) {
+      if (this.rounds <= 0) {
+        this.beginReload()
+        break
+      }
       this.spawn(craft, out, casings, aim)
+      this.rounds -= 1
       this.cooldown += interval
       fired++
+      // The reload starts the moment the last round leaves, even if the trigger stays held.
+      if (this.rounds <= 0) {
+        this.beginReload()
+        break
+      }
     }
-    if (this.cooldown < 0) this.cooldown = 0
+    if (this.reloading) this.cooldown = 0
+    else if (this.cooldown < 0) this.cooldown = 0
     this.shots += fired
     return fired
+  }
+
+  private beginReload() {
+    if (!Number.isFinite(this.magazine)) {
+      this.rounds = this.magazine
+      return
+    }
+    this.reloadRemaining = this.reloadTime
+    this.cooldown = 0
+    if (this.reloadRemaining <= 0) this.rounds = this.magazine
   }
 
   private spawn(craft: GunCarrier, out: Tracer[], casings?: SpentCasing[], aim?: ArrayLike<number>) {
@@ -200,6 +264,8 @@ export class Gun {
       phaseX: this.casingRand() * TAU,
       phaseY: this.casingRand() * TAU,
       phaseZ: this.casingRand() * TAU,
+      bounces: 0,
+      resting: false,
     })
   }
 }
@@ -421,23 +487,139 @@ export function stepTracers(
   tracers.length = alive
 }
 
-// Empty brass falls independently of the projectile pool. It disappears when
-// it reaches the sea or when its short visual lifetime expires.
-export function stepCasings(casings: SpentCasing[], dt: number, sea: Pick<Sea, 'height'>) {
+// Empty brass falls independently of the projectile pool. Over solid ground it
+// bounces with surface-dependent restitution, tumbles, rolls to a stop lying on
+// its side and rests where it landed; water swallows it on contact.
+export function stepCasings(casings: SpentCasing[], dt: number, surface: CasingSurface) {
   if (!(dt > 0) || casings.length === 0) return
+  const solid = typeof surface.grip === 'function' || typeof surface.drag === 'function'
+  const substeps = Math.max(1, Math.ceil(dt / MAX_CASING_STEP))
+  const h = dt / substeps
   let alive = 0
   for (let i = 0; i < casings.length; i++) {
     const casing = casings[i]
     casing.age += dt
-    casing.vy -= CASING_GRAVITY * dt
-    const x = casing.x + casing.vx * dt
-    const y = casing.y + casing.vy * dt
-    const z = casing.z + casing.vz * dt
-    if (y <= sea.height(x, z) || casing.age >= casing.life) continue
-    casing.x = x
-    casing.y = y
-    casing.z = z
+    if (casing.age >= casing.life) continue
+    if (casing.resting) {
+      casings[alive++] = casing
+      continue
+    }
+    let lost = false
+    for (let step = 0; step < substeps && !lost; step++) {
+      // Orientation follows the angular velocity until the case lies down.
+      casing.phaseX += casing.spinX * h
+      casing.phaseY += casing.spinY * h
+      casing.phaseZ += casing.spinZ * h
+
+      casing.vy -= CASING_GRAVITY * h
+      const air = 1 / (1 + CASING_AIR_DRAG * Math.hypot(casing.vx, casing.vy, casing.vz) * h)
+      casing.vx *= air
+      casing.vy *= air
+      casing.vz *= air
+      casing.x += casing.vx * h
+      casing.y += casing.vy * h
+      casing.z += casing.vz * h
+
+      const ground = surface.height(casing.x, casing.z)
+      if (casing.y > ground + casing.radius) continue
+      if (!solid) {
+        // Water swallows the case instead of leaving brass floating on the waves.
+        lost = true
+        break
+      }
+
+      // Heightfield normal from central differences so cases roll off the road shoulder.
+      const span = Math.max(casing.radius * 2, 0.08)
+      const slopeX =
+        (surface.height(casing.x + span, casing.z) - surface.height(casing.x - span, casing.z)) / (2 * span)
+      const slopeZ =
+        (surface.height(casing.x, casing.z + span) - surface.height(casing.x, casing.z - span)) / (2 * span)
+      const inv = 1 / Math.hypot(slopeX, slopeZ, 1)
+      const nx = -slopeX * inv
+      const ny = inv
+      const nz = -slopeZ * inv
+      casing.y = ground + casing.radius
+
+      const grip = clamp(surface.grip?.(casing.x, casing.z) ?? 0.65, 0, 1.2)
+      const drag = Math.max(0, surface.drag?.(casing.x, casing.z) ?? 0.08)
+      const vn = casing.vx * nx + casing.vy * ny + casing.vz * nz
+      if (vn >= 0) continue
+      const restitution = clamp(0.2 + 0.24 * grip, 0.25, 0.45)
+      if (-vn > CASING_BOUNCE_MIN) {
+        // Reflect the normal speed and scrub tangential speed with a friction
+        // impulse, but let brass skitter on: a bounce never sheds all its roll.
+        const jn = -(1 + restitution) * vn
+        const tx = casing.vx - vn * nx
+        const ty = casing.vy - vn * ny
+        const tz = casing.vz - vn * nz
+        const slip = Math.hypot(tx, ty, tz)
+        const scrub = Math.min(slip * 0.55, (0.28 + 0.8 * drag) * jn)
+        const keep = slip > 1e-9 ? (slip - scrub) / slip : 1
+        casing.vx = tx * keep - nx * vn * restitution
+        casing.vy = ty * keep - ny * vn * restitution
+        casing.vz = tz * keep - nz * vn * restitution
+        casing.bounces = (casing.bounces ?? 0) + 1
+        const roll = 1 / Math.max(casing.radius, 0.02)
+        casing.spinX = clamp(casing.spinX * 0.78 + casing.vz * roll * 0.12, -CASING_MAX_SPIN, CASING_MAX_SPIN)
+        casing.spinY = clamp(casing.spinY * 0.85, -CASING_MAX_SPIN, CASING_MAX_SPIN)
+        casing.spinZ = clamp(casing.spinZ * 0.78 - casing.vx * roll * 0.12, -CASING_MAX_SPIN, CASING_MAX_SPIN)
+        continue
+      }
+
+      // Rolling contact: cancel the inward normal speed, let slope gravity pull
+      // the case and rolling resistance slow it down.
+      casing.vx -= vn * nx
+      casing.vy -= vn * ny
+      casing.vz -= vn * nz
+      casing.vx += CASING_GRAVITY * ny * nx * h
+      casing.vy += (-CASING_GRAVITY + CASING_GRAVITY * ny * ny) * h
+      casing.vz += CASING_GRAVITY * ny * nz * h
+      const mu = 0.09 + 0.85 * drag
+      const decel = mu * CASING_GRAVITY * Math.max(0.2, ny)
+      const speed = Math.hypot(casing.vx, casing.vz)
+      if (speed > 1e-9) {
+        const keep = Math.max(0, speed - decel * h) / speed
+        casing.vx *= keep
+        casing.vz *= keep
+      }
+      const now = Math.hypot(casing.vx, casing.vz)
+      const roll = 1 / Math.max(casing.radius, 0.02)
+      if (now < 0.5) {
+        // Lay the cylinder on its side as it slows instead of freezing upright.
+        const [flatX, flatZ] = flatAngles(casing.phaseX, casing.phaseZ)
+        const k = 1 - Math.exp(-10 * h)
+        casing.phaseX += (flatX - casing.phaseX) * k
+        casing.phaseZ += (flatZ - casing.phaseZ) * k
+        casing.spinX = damp(casing.spinX, 0, 12, h)
+        casing.spinY = damp(casing.spinY, 0, 12, h)
+        casing.spinZ = damp(casing.spinZ, 0, 12, h)
+      } else {
+        casing.spinX = damp(casing.spinX, clamp(casing.vz * roll * 0.14, -CASING_MAX_SPIN, CASING_MAX_SPIN), 8, h)
+        casing.spinY = damp(casing.spinY, 0, 6, h)
+        casing.spinZ = damp(casing.spinZ, clamp(-casing.vx * roll * 0.14, -CASING_MAX_SPIN, CASING_MAX_SPIN), 8, h)
+      }
+      if (now < CASING_REST_SPEED) {
+        const [flatX, flatZ] = flatAngles(casing.phaseX, casing.phaseZ)
+        casing.phaseX = flatX
+        casing.phaseZ = flatZ
+        casing.vx = casing.vy = casing.vz = 0
+        casing.spinX = casing.spinY = casing.spinZ = 0
+        casing.y = ground + casing.radius
+        casing.resting = true
+        break
+      }
+    }
+    if (lost) continue
     casings[alive++] = casing
   }
   casings.length = alive
+}
+
+/** Nearest lying-down Euler angles for the rendered cylinder (its local Y axis horizontal). */
+function flatAngles(x: number, z: number) {
+  const snapOdd = (angle: number) => Math.round((angle - Math.PI / 2) / Math.PI) * Math.PI + Math.PI / 2
+  const snapEven = (angle: number) => Math.round(angle / Math.PI) * Math.PI
+  const a = Math.abs(x - snapOdd(x)) + Math.abs(z - snapEven(z))
+  const b = Math.abs(x - snapEven(x)) + Math.abs(z - snapOdd(z))
+  return a <= b ? [snapOdd(x), snapEven(z)] : [snapEven(x), snapOdd(z)]
 }

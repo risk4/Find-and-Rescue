@@ -1,6 +1,6 @@
 import type { CraftKind } from '../simulation/craft.ts'
 import { LiveAnnouncer } from './live-region.ts'
-import { KNOTS, total, type Event, type Hint, type Rescue } from './rescue.ts'
+import { total, type Event, type Hint, type Rescue } from './rescue.ts'
 import type { SharkEvent } from './sharks.ts'
 import type { PterosaurEvent } from './pterosaurs.ts'
 import type { SpinosaurusEvent } from './spinosauruses.ts'
@@ -48,6 +48,14 @@ export interface HudActions {
   resume?: () => void
   /** Called when the player asks to start a fresh mission. */
   restart?: () => void
+  /** Toggle pause and return the resulting paused state. */
+  pause?: () => boolean
+  /** Recenter the chase camera. */
+  camera?: () => void
+  /** Switch the rescue siren on or off. */
+  siren?: (on: boolean) => void
+  /** Repair hull damage/refuel the craft. */
+  repair?: () => void
 }
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -61,6 +69,82 @@ export function formatMissionTime(seconds: number) {
   const whole = Math.max(0, Math.floor(seconds))
   return `${String(Math.floor(whole / 60)).padStart(2, '0')}:${String(whole % 60).padStart(2, '0')}`
 }
+
+/** Live sea-craft readings for the Lautan HUD. */
+export interface HudTelemetry {
+  x: number
+  z: number
+  heading: number
+  altitude: number
+  fuel: number
+  throttle: number
+  maxSpeedKmh: number
+  threats: readonly { x: number; z: number }[]
+}
+
+export function formatSeaSpeed(metersPerSecond: number) {
+  const safe = Number.isFinite(metersPerSecond) ? Math.abs(metersPerSecond) : 0
+  return `${Math.round(safe * 3.6)} km/j`
+}
+
+export function formatSeaElevation(meters: number) {
+  const safe = Number.isFinite(meters) ? Math.max(0, meters) : 0
+  return `${Math.round(safe)} m`
+}
+
+export function formatSeaFuel(fuel: number) {
+  const safe = Number.isFinite(fuel) ? Math.max(0, Math.min(1, fuel)) : 0
+  return `${Math.round(safe * 100)}%`
+}
+
+export interface SeaThreatBanner {
+  visible: boolean
+  title: string
+  copy: string
+  detail: string
+}
+
+/** Threat wording for the Lautan alert card, matching the rescue HUD mockup. */
+export function seaThreatBanner(counts: ThreatCounts | number, lost: number): SeaThreatBanner {
+  const c: ThreatCounts =
+    typeof counts === 'number'
+      ? { sharks: counts, pterosaurs: 0, spinosaurus: 0, eels: 0 }
+      : counts
+  const labels: string[] = []
+  if (c.sharks) labels.push(`${c.sharks} hiu`)
+  if (c.pterosaurs) labels.push(`${c.pterosaurs} pterosaurus`)
+  if (c.spinosaurus) labels.push(`${c.spinosaurus} spinosaurus`)
+  if (c.eels) labels.push(`${c.eels} belut raksasa`)
+  const active = c.sharks + c.pterosaurs + c.spinosaurus + c.eels
+  const detail = `${labels.length ? labels.join(' · ') : '0 hiu'}${lost ? ` · ${lost} hilang` : ''}`
+  if (!active && !lost) return { visible: false, title: '', copy: '', detail }
+  const title = c.sharks
+    ? 'Hiu di Sekitar'
+    : c.pterosaurs
+      ? 'Pterosaurus di Sekitar'
+      : c.spinosaurus
+        ? 'Spinosaurus di Sekitar'
+        : c.eels
+          ? 'Belut Raksasa di Sekitar'
+          : 'Korban Hilang'
+  const copy = active
+    ? lost > 0
+      ? `Ancaman masih ada di sekitar. ${lost} korban hilang; lindungi korban lainnya.`
+      : 'Ancaman telah ditemukan dan korban punya kesempatan diselamatkan.'
+    : `${lost} korban telah hilang. Selesaikan misi dan kembali ke pangkalan.`
+  return { visible: true, title, copy, detail }
+}
+
+const TAU = Math.PI * 2
+const MAP_RANGE = 760
+// Stylised chart islands fixed in world space around the rescue sector.
+const ISLANDS = [
+  { x: -455, z: -360, rx: 118, rz: 68, rot: 0.38 },
+  { x: 510, z: -250, rx: 86, rz: 124, rot: -0.3 },
+  { x: 330, z: 445, rx: 136, rz: 74, rot: 0.22 },
+  { x: -430, z: 420, rx: 78, rz: 56, rot: -0.45 },
+  { x: 80, z: -640, rx: 58, rz: 40, rot: 0.18 },
+]
 
 export interface FocusRestoreTarget {
   readonly isConnected: boolean
@@ -89,11 +173,29 @@ export class Hud {
   private readonly arrow = el<HTMLElement>('hud-arrow')
   private readonly distance = el('hud-distance')
   private readonly targetLabel = el('hud-target-label')
+  private readonly elevation = el('hud-elevation')
+  private readonly fuel = el('hud-fuel')
+  private readonly fuelBar = el('hud-fuel-bar')
+  private readonly missionCount = el('hud-mission-count')
   private readonly saved = el('hud-saved')
   private readonly threat = el('hud-threat')
+  private readonly threatTitle = el('hud-threat-title')
+  private readonly threatCopy = el('hud-threat-copy')
   private readonly threatValue = el('hud-threat-value')
   private readonly speed = el('hud-speed')
   private readonly pace = el('hud-pace')
+  private readonly speedoValue = el('hud-speedo-value')
+  private readonly speedoArc = el('hud-speedo-arc')
+  private readonly throttle = el('hud-throttle')
+  private readonly throttleThumb = el('hud-throttle-thumb')
+  private readonly minimap = el<HTMLCanvasElement>('hud-minimap')
+  private readonly minimapCtx = this.minimap.getContext('2d')
+  private readonly pauseButton = el<HTMLButtonElement>('hud-pause')
+  private readonly fullscreenButton = el<HTMLButtonElement>('hud-fullscreen')
+  private readonly actionCamera = el<HTMLButtonElement>('hud-action-camera')
+  private readonly actionSiren = el<HTMLButtonElement>('hud-action-siren')
+  private readonly actionRepair = el<HTMLButtonElement>('hud-action-repair')
+  private readonly actionHelp = el<HTMLButtonElement>('hud-action-help')
   private readonly tip = el('tip')
   private readonly announcer = el('announcer')
   private readonly urgentAnnouncer = el('urgent-announcer')
@@ -118,19 +220,58 @@ export class Hud {
   private summaryVisible = false
   private craft: CraftKind = 'boat'
   private armed = false
+  private sirenOn = false
   private lastText = ''
 
   constructor(actions: HudActions = {}) {
     this.actions = actions
+    for (const button of [
+      this.helpButton,
+      this.helpClose,
+      this.pauseButton,
+      this.fullscreenButton,
+      this.actionCamera,
+      this.actionSiren,
+      this.actionRepair,
+      this.actionHelp,
+    ]) {
+      button.addEventListener('keydown', (e) => {
+        // Let Space activate the focused HUD button instead of toggling pause twice.
+        if (e.code === 'Space') e.stopPropagation()
+      })
+    }
     this.helpButton.addEventListener('click', () => this.toggleHelp())
-    this.helpButton.addEventListener('keydown', (e) => {
-      // Let Space activate the focused help button instead of pausing the game.
-      if (e.code === 'Space') e.stopPropagation()
-    })
     this.helpClose.addEventListener('click', () => this.toggleHelp(false))
-    this.helpClose.addEventListener('keydown', (e) => {
-      // Let Space activate the focused close button instead of pausing the game.
-      if (e.code === 'Space') e.stopPropagation()
+    this.actionHelp.addEventListener('click', () => this.toggleHelp())
+    this.pauseButton.addEventListener('click', () => {
+      if (!this.actions.pause) return
+      this.syncPause(this.actions.pause())
+    })
+    const syncFullscreen = () => {
+      const active = Boolean(document.fullscreenElement)
+      this.fullscreenButton.dataset.active = String(active)
+      this.fullscreenButton.setAttribute('aria-pressed', String(active))
+      this.fullscreenButton.setAttribute('aria-label', active ? 'Keluar layar penuh' : 'Layar penuh')
+    }
+    document.addEventListener('fullscreenchange', syncFullscreen)
+    this.fullscreenButton.addEventListener('click', () => {
+      if (document.fullscreenElement) void document.exitFullscreen()
+      else if (document.fullscreenEnabled)
+        void document.documentElement.requestFullscreen().catch(() => {
+          this.say('info', 'Layar penuh', 'Layar penuh tidak tersedia pada browser ini.', 3000)
+        })
+      else this.say('info', 'Layar penuh', 'Gunakan mode layar penuh browser.', 3000)
+    })
+    this.actionCamera.addEventListener('click', () => {
+      this.actions.camera?.()
+      this.say('info', 'Kamera dipusatkan', 'Sudut kamera kembali di belakang kendaraan.', 2200)
+    })
+    this.actionSiren.addEventListener('click', () => {
+      this.setSiren(!this.sirenOn)
+      this.actions.siren?.(this.sirenOn)
+    })
+    this.actionRepair.addEventListener('click', () => {
+      this.actions.repair?.()
     })
     window.addEventListener('storm-help', () => this.toggleHelp())
     window.addEventListener('keydown', (e) => {
@@ -193,6 +334,21 @@ export class Hud {
     this.summary.dataset.outcome = ''
     this.threatValue.dataset.auto = 'false'
     this.autoFiring = false
+    this.setSiren(false)
+    this.actions.siren?.(false)
+    this.syncPause(false)
+  }
+
+  private setSiren(on: boolean) {
+    this.sirenOn = on
+    this.actionSiren.setAttribute('aria-pressed', String(on))
+  }
+
+  private syncPause(paused: boolean) {
+    this.pauseButton.dataset.paused = String(paused)
+    this.pauseButton.setAttribute('aria-pressed', String(paused))
+    this.pauseButton.setAttribute('aria-label', paused ? 'Lanjutkan permainan' : 'Jeda permainan')
+    this.pauseButton.title = paused ? 'Lanjutkan (Spasi)' : 'Jeda (Spasi)'
   }
 
   toggleHelp(open = this.panel.hidden) {
@@ -486,36 +642,173 @@ export class Hud {
       this.say('good', 'Hiu dikalahkan', 'Ancaman telah dihentikan dan korban punya kesempatan diselamatkan.', 5000)
   }
 
+  private drawMinimap(rescue: Rescue, telemetry?: HudTelemetry) {
+    const ctx = this.minimapCtx
+    if (!ctx) return
+    const size = this.minimap.width
+    const half = size * 0.5
+    const scale = (half - 16) / MAP_RANGE
+    const px = telemetry?.x ?? rescue.base.x
+    const pz = telemetry?.z ?? rescue.base.z
+    const heading = telemetry?.heading ?? 0
+
+    ctx.clearRect(0, 0, size, size)
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(half, half, half, 0, TAU)
+    ctx.clip()
+
+    const sea = ctx.createRadialGradient(half, half * 0.85, 16, half, half, half)
+    sea.addColorStop(0, '#0d2b3f')
+    sea.addColorStop(1, '#04111c')
+    ctx.fillStyle = sea
+    ctx.fillRect(0, 0, size, size)
+
+    // Subtle radar rings and cardinal crosshairs.
+    ctx.strokeStyle = 'rgba(154, 208, 246, 0.12)'
+    ctx.lineWidth = 1.5
+    for (const r of [0.34, 0.67, 0.96]) {
+      ctx.beginPath()
+      ctx.arc(half, half, half * r, 0, TAU)
+      ctx.stroke()
+    }
+    ctx.beginPath()
+    ctx.moveTo(half, 14)
+    ctx.lineTo(half, size - 14)
+    ctx.moveTo(14, half)
+    ctx.lineTo(size - 14, half)
+    ctx.stroke()
+
+    const mapPoint = (wx: number, wz: number, clampEdge = false) => {
+      let dx = (wx - px) * scale
+      let dz = (wz - pz) * scale
+      const limit = half - 14
+      const dist = Math.hypot(dx, dz)
+      if (clampEdge && dist > limit) {
+        const s = limit / dist
+        dx *= s
+        dz *= s
+      }
+      return { x: half + dx, y: half + dz, clamped: dist > limit }
+    }
+
+    // Stylised islands anchored in world coordinates.
+    for (const island of ISLANDS) {
+      const p = mapPoint(island.x, island.z)
+      const rx = island.rx * scale
+      const rz = island.rz * scale
+      if (Math.hypot(p.x - half, p.y - half) > half + Math.max(rx, rz)) continue
+      ctx.save()
+      ctx.translate(p.x, p.y)
+      ctx.rotate(island.rot)
+      ctx.fillStyle = '#255947'
+      ctx.strokeStyle = '#4e916f'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.ellipse(0, 0, rx, rz, 0, 0, TAU)
+      ctx.fill()
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    // Base marker.
+    const base = mapPoint(rescue.base.x, rescue.base.z, true)
+    ctx.fillStyle = '#53b7ff'
+    ctx.strokeStyle = '#04121e'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.rect(base.x - 5, base.y - 5, 10, 10)
+    ctx.fill()
+    ctx.stroke()
+
+    // Remaining victims.
+    for (const v of rescue.victims) {
+      if (v.saved || v.lost) continue
+      const p = mapPoint(v.x, v.z, true)
+      ctx.fillStyle = '#ffb347'
+      ctx.beginPath()
+      ctx.arc(p.x, p.y, p.clamped ? 4.5 : 5.5, 0, TAU)
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(255, 179, 71, 0.35)'
+      ctx.lineWidth = 4
+      ctx.stroke()
+    }
+
+    // Active threats.
+    if (telemetry) {
+      for (const t of telemetry.threats) {
+        const p = mapPoint(t.x, t.z, true)
+        ctx.fillStyle = '#ff4a42'
+        ctx.beginPath()
+        ctx.arc(p.x, p.y, p.clamped ? 4.2 : 5.5, 0, TAU)
+        ctx.fill()
+        ctx.strokeStyle = 'rgba(255, 74, 66, 0.38)'
+        ctx.lineWidth = 4.5
+        ctx.stroke()
+      }
+    }
+
+    // Player navigation chevron at centre, rotated by world heading.
+    ctx.save()
+    ctx.translate(half, half)
+    ctx.rotate(heading)
+    ctx.fillStyle = '#ffffff'
+    ctx.strokeStyle = '#03101a'
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    ctx.moveTo(0, -13)
+    ctx.lineTo(9, 10)
+    ctx.lineTo(0, 5)
+    ctx.lineTo(-9, 10)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+    ctx.restore()
+
+    ctx.restore()
+  }
+
   update(
     rescue: Rescue | null,
     speed: number,
     craft: CraftKind,
     label: string,
     counts: ThreatCounts | number = 0,
+    telemetry?: HudTelemetry,
+    paused = false,
   ) {
-    const knots = Math.abs(speed) * KNOTS
-    this.speed.textContent = Math.round(knots) + ' kn'
+    this.syncPause(paused)
+    const kmh = Math.round((Number.isFinite(speed) ? Math.abs(speed) : 0) * 3.6)
+    this.speed.textContent = `${kmh} km/j`
+    this.speedoValue.textContent = String(kmh)
+    const maxKmh = Math.max(40, telemetry?.maxSpeedKmh ?? 100)
+    const arc = Math.max(0, Math.min(75, (kmh / maxKmh) * 75))
+    this.speedoArc.style.strokeDasharray = `${arc.toFixed(1)} 100`
+
+    const altitude = telemetry?.altitude ?? 0
+    this.elevation.textContent = formatSeaElevation(altitude)
+    const fuel = telemetry?.fuel ?? 1
+    this.fuel.textContent = formatSeaFuel(fuel)
+    this.fuel.dataset.low = String(fuel < 0.25)
+    this.fuelBar.style.width = `${Math.round(Math.max(0, Math.min(1, fuel)) * 100)}%`
+
+    const throttle = Math.max(-1, Math.min(1, telemetry?.throttle ?? 0))
+    this.throttle.dataset.gear = throttle > 0.08 ? 'F' : throttle < -0.08 ? 'R' : 'N'
+    this.throttleThumb.style.bottom = `${(50 + throttle * 32).toFixed(1)}%`
+
     this.pace.textContent = label
     this.pace.dataset.level = label
     if (craft !== this.craft) this.setCraft(craft)
     if (!rescue) return
-    this.saved.textContent = `${rescue.saved}/${total}`
-    const sharkCount = typeof counts === 'number' ? counts : counts.sharks
-    const pterosaurCount = typeof counts === 'number' ? 0 : counts.pterosaurs
-    const spinosaurusCount = typeof counts === 'number' ? 0 : counts.spinosaurus
-    const eelCount = typeof counts === 'number' ? 0 : counts.eels ?? 0
-    const activeThreats = sharkCount + pterosaurCount + spinosaurusCount + eelCount
-    const threats = activeThreats + rescue.lost
-    this.threat.hidden = threats === 0
-    const labels: string[] = []
-    if (sharkCount) labels.push(`${sharkCount} hiu`)
-    if (pterosaurCount) labels.push(`${pterosaurCount} pterosaurus`)
-    if (spinosaurusCount) labels.push(`${spinosaurusCount} spinosaurus`)
-    if (eelCount) labels.push(`${eelCount} belut raksasa`)
-    const threatText = labels.length ? labels.join(' · ') : '0 hiu'
-    this.threatValue.textContent = rescue.lost
-      ? `${threatText} · ${rescue.lost} hilang`
-      : threatText
+    const handled = rescue.saved + rescue.lost
+    this.missionCount.textContent = `${handled}/${total}`
+    this.saved.textContent = `${rescue.saved} selamat · ${rescue.lost} hilang`
+    const banner = seaThreatBanner(counts, rescue.lost)
+    // Keep only the single left-side #tip notification popup visible in sea mode.
+    this.threat.hidden = true
+    this.threatTitle.textContent = banner.title
+    this.threatCopy.textContent = banner.copy
+    this.threatValue.textContent = banner.detail
     // Once the survivors are all dealt with, the compass leads back to base.
     const text = rescue.home ? 'TIBA' : format(rescue.distance)
     if (text !== this.lastText) {
@@ -525,5 +818,6 @@ export class Hud {
     this.targetLabel.textContent = rescue.complete ? 'Pangkalan' : 'Korban terdekat'
     this.arrow.style.transform = `rotate(${rescue.home ? 0 : rescue.bearing}rad)`
     this.arrow.dataset.done = String(rescue.complete)
+    this.drawMinimap(rescue, telemetry)
   }
 }

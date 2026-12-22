@@ -1,13 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { Vector3 } from 'three'
 import {
   LandVehicle,
   landVehicleGunSpecs,
   landVehicleSpecs,
+  landVehicleTurrets,
   isLandVehicleModel,
 } from '../src/simulation/land-vehicle.ts'
 import { ObstacleField } from '../src/simulation/forest-layout.ts'
-import { groundHeight } from '../src/simulation/terrain.ts'
+import { groundHeight, terrainHeight, trailDeckHeight, trailHalfWidth } from '../src/simulation/terrain.ts'
 
 const dt = 1 / 60
 const flat = (grip = 0.8, drag = 0.04, obstacles) => ({ height: () => 0, grip: () => grip, drag: () => drag, obstacles })
@@ -27,6 +29,63 @@ test('land vehicle catalog contains the requested forest vehicles', () => {
   for (const id of ['humvee', 'lynx-kf41', 'm2-bradley']) {
     assert.equal(new LandVehicle(id).gun, landVehicleGunSpecs[id])
     assert.ok(landVehicleGunSpecs[id].range > 500 && landVehicleGunSpecs[id].rpm > 300)
+  }
+})
+
+test('land vehicle guns carry real-world ready magazines and a reload pause', () => {
+  // Humvee M2HB: one 100-round .50 BMG ammunition can.
+  // Lynx KF41 MK30-2/ABM: 200 rounds ready in the Lance 2.0 turret.
+  // M2 Bradley M242: 300 rounds in the two ready boxes (of 900 carried).
+  assert.equal(landVehicleGunSpecs.humvee.magazine, 100)
+  assert.equal(landVehicleGunSpecs['lynx-kf41'].magazine, 200)
+  assert.equal(landVehicleGunSpecs['m2-bradley'].magazine, 300)
+  for (const id of ['humvee', 'lynx-kf41', 'm2-bradley']) {
+    const spec = landVehicleGunSpecs[id]
+    assert.ok(Number.isInteger(spec.magazine) && spec.magazine > 0, `${id} magazine`)
+    assert.ok(Number.isFinite(spec.reload) && spec.reload > 0, `${id} reload`)
+    assert.ok(spec.reload < 15, `${id} reload pause stays short enough for play`)
+  }
+  assert.ok(landVehicleGunSpecs['m2-bradley'].reload >= landVehicleGunSpecs.humvee.reload)
+})
+
+test('armed land vehicles carry full-circle turrets and rotate their muzzles around the ring', () => {
+  assert.equal(landVehicleTurrets.f150, undefined)
+  for (const id of ['humvee', 'lynx-kf41', 'm2-bradley']) {
+    const vehicle = new LandVehicle(id)
+    const turret = vehicle.turret
+    const gun = vehicle.gun
+    assert.ok(turret, `${id} has a turret`)
+    assert.ok(gun, `${id} is armed`)
+    assert.equal(turret, landVehicleTurrets[id])
+    assert.equal(turret.arc.azimuth, Math.PI, `${id} turret covers a full 360 degrees`)
+    assert.ok(turret.traverse > 0.5, `${id} turret traverses at a useful speed`)
+    assert.ok(gun.muzzle[2] < turret.pivot[2], `${id} muzzle sits ahead of the ring`)
+
+    vehicle.place(0, 0, 0)
+    vehicle.step(dt, { thrust: 0, turn: 0 }, flat())
+    // Starboard target: the turret slews through 90 degrees and stops on the bearing.
+    let error = vehicle.traverseTurret([1, 0, 0], dt)
+    assert.ok(error > 0 && vehicle.turretYaw > 0 && vehicle.turretYaw < Math.PI / 2, `${id} slews gradually`)
+    for (let i = 0; i < 300 && Math.abs(error) > 1e-9; i++) error = vehicle.traverseTurret([1, 0, 0], dt)
+    assert.ok(Math.abs(vehicle.turretYaw - Math.PI / 2) < 1e-9, `${id} stops on the starboard bearing`)
+    const pivot = vehicle.local(new Vector3(), ...turret.pivot)
+    const muzzle = vehicle.turretLocal(new Vector3(), ...gun.muzzle)
+    assert.ok(muzzle.x > pivot.x + 0.8, `${id} muzzle swings to starboard`)
+    assert.ok(vehicle.turretDirection(new Vector3(), ...gun.direction).x > 0.95, `${id} bore points to starboard`)
+
+    // Rear target: the turret keeps turning across the full circle to the rear hemisphere.
+    const rear = [0, -0.05, 1]
+    error = vehicle.traverseTurret(rear, dt)
+    for (let i = 0; i < 300 && Math.abs(error) > 1e-9; i++) error = vehicle.traverseTurret(rear, dt)
+    assert.ok(Math.abs(Math.abs(vehicle.turretYaw) - Math.PI) < 1e-9, `${id} reaches the rear bearing`)
+    vehicle.turretLocal(muzzle, ...gun.muzzle)
+    assert.ok(muzzle.z > pivot.z + 0.8, `${id} muzzle swings behind the hull`)
+    assert.ok(vehicle.turretDirection(new Vector3(), ...gun.direction).z > 0.95, `${id} bore points behind the hull`)
+
+    vehicle.centerTurret(0.25)
+    assert.ok(Math.abs(vehicle.turretYaw) < Math.PI - 0.25, `${id} recentres when idle`)
+    vehicle.place(0, 0, 0)
+    assert.equal(vehicle.turretYaw, 0, `${id} recentres on placement`)
   }
 })
 
@@ -147,6 +206,40 @@ test('suspension absorbs a drop, stays above the bump stop and settles', () => {
   assert.ok(lowest > -0.3, `bottomed out at ${lowest}`)
   assert.ok(Math.abs(vehicle.position.y) < 0.02 && Math.abs(vehicle.pitch) < 0.01)
   assert.ok(vehicle.load > 0.9 && vehicle.load < 1.1)
+})
+
+test('vehicles rest on the raised trail deck and roll over its shoulder without sinking', () => {
+  for (const model of Object.keys(landVehicleSpecs)) {
+    const vehicle = new LandVehicle(model)
+    vehicle.place(0, 0, 0)
+    run(vehicle, 2, { thrust: 0, turn: 0 })
+    assert.ok(Math.abs(vehicle.position.y - trailDeckHeight) < 0.02, `${model} rests on the trail deck at y=${vehicle.position.y}`)
+    assert.ok(Math.abs(vehicle.pitch) < 0.01 && Math.abs(vehicle.roll) < 0.01, `${model} sits flat on the deck`)
+
+    // Just off the road shoulder the deck drops away: the same vehicle must sit at floor level.
+    vehicle.place(6.6, 0, 0)
+    run(vehicle, 2, { thrust: 0, turn: 0 })
+    assert.ok(Math.abs(vehicle.position.y - terrainHeight(6.6, 0)) < 0.05, `${model} rests at grass level y=${vehicle.position.y}`)
+  }
+
+  // Driving from the grass across the shoulder onto the trail climbs the ramp
+  // smoothly: the vehicle stays close to the surface and never steps abruptly.
+  const truck = new LandVehicle('f150')
+  truck.place(-8, 0, Math.PI / 2)
+  let worstRoll = 0
+  let maxGap = 0
+  let reachedRoad = false
+  for (let i = 0; i < 150; i++) {
+    truck.step(dt, { thrust: 1, turn: 0 })
+    const surface = groundHeight(truck.position.x, truck.position.z)
+    maxGap = Math.max(maxGap, Math.abs(truck.position.y - surface))
+    worstRoll = Math.max(worstRoll, Math.abs(truck.roll))
+    if (truck.position.x > trailHalfWidth) reachedRoad = true
+  }
+  assert.ok(reachedRoad, `truck reached x=${truck.position.x}`)
+  assert.ok(worstRoll < 0.08, `shoulder roll ${worstRoll} rad stays gentle`)
+  assert.ok(maxGap < 0.35, `suspension stayed within ${maxGap} m of the surface`)
+  assert.ok(Math.abs(truck.position.y - groundHeight(truck.position.x, truck.position.z)) < 0.2)
 })
 
 test('a vehicle cannot drive through a tree: it stops, takes damage and reports the impact', () => {

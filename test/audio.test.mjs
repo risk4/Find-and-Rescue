@@ -208,6 +208,9 @@ test('Pterosaur and Spinosaurus cues keep independent stereo positions', () => {
     assert.equal(spinoPanner.disconnected, false)
     spinoLayers[1].onended()
     assert.equal(spinoPanner.disconnected, true)
+
+    audio.setSiren(true)
+    audio.setSiren(false)
   } finally {
     if (hadWindow) globalThis.window = originalWindow
     else delete globalThis.window

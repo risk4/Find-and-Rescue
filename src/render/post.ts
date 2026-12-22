@@ -4,6 +4,7 @@ import {
   ShaderMaterial,
   UnsignedByteType,
   Vector2,
+  Vector3,
   WebGLRenderer,
   WebGLRenderTarget,
   type Scene,
@@ -34,6 +35,10 @@ export class Lens {
   private final: Mesh
   private wet = { value: 0 }
   private iris = { value: 1 }
+  private sunShaft = { value: 0 }
+  private sunScreen = { value: new Vector3(0.5, 0.7, 0) }
+  private sunWorld = new Vector3()
+  private camForward = new Vector3()
   private shadow = 0
 
   constructor(renderer: WebGLRenderer, world: World, hdr: boolean, samples = 2) {
@@ -62,7 +67,30 @@ export class Lens {
       halo: { value: this.pyramid[4].texture },
       uIris: this.iris,
       uWet: this.wet,
+      uSunShaft: this.sunShaft,
+      uSunScreen: this.sunScreen,
     })
+  }
+
+  setSunShaft(strength: number, sunWorldDir?: Vector3, camera?: PerspectiveCamera) {
+    if (strength <= 0.001 || !sunWorldDir || !camera) {
+      this.sunShaft.value = 0
+      return
+    }
+    this.camForward.set(0, 0, -1).applyQuaternion(camera.quaternion)
+    const forwardDot = this.camForward.dot(sunWorldDir)
+    const vis = Math.max(0, Math.min(1, (forwardDot + 0.25) / 0.8))
+    if (vis <= 0.001) {
+      this.sunShaft.value = 0
+      return
+    }
+    this.sunWorld.copy(sunWorldDir).multiplyScalar(1000).add(camera.position).project(camera)
+    this.sunScreen.value.set(
+      this.sunWorld.x * 0.5 + 0.5,
+      this.sunWorld.y * 0.5 + 0.5,
+      vis * vis * (3 - 2 * vis),
+    )
+    this.sunShaft.value = strength
   }
   resize(w: number, h: number) {
     this.world.uSize.value.set(w, h)

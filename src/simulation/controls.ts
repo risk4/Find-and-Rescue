@@ -25,6 +25,8 @@ import {
   type ForestWeatherMode,
 } from './forest-weather.ts'
 import { isLandVehicleModel, landVehicleSpecs, type LandVehicleModel } from './land-vehicle.ts'
+import { drawEnvironmentThumb } from '../landing/hero-art.ts'
+import { loadLandingStats } from '../landing/stats.ts'
 
 let messageTimer = 0
 export function notify(text: string, duration = 1800) {
@@ -198,12 +200,15 @@ export class Controls {
   private hidden = false
   private stopped = false
   private suspended = false
+  private settingsOpen = false
   private startLocked = true
   private drawUntil = 0
   private lastCursor = 0
   private winchPending = false
   private readonly sound: StormAudio
   private readonly forestMode: boolean
+  private readonly resetView: () => void
+  private readonly wakeView: () => void
 
   private readonly encounterSwitch = document.querySelector<HTMLInputElement>('#encounters')!
   private readonly autoFireSwitch = document.querySelector<HTMLInputElement>('#autofire')!
@@ -316,13 +321,31 @@ export class Controls {
   /** Lock a fresh mission behind its explicit start screen. */
   requireStart() {
     this.startLocked = true
+    this.stopped = false
     this.suspended = true
     const screen = document.getElementById('start-screen')!
     screen.hidden = false
+    window.dispatchEvent(new Event('landing-show-home'))
     ;(document.getElementById('start-button') as HTMLButtonElement).focus({ preventScroll: true })
     this.clearInput()
     this.sound.pause(true)
     this.drawUntil = performance.now() + 690
+  }
+
+  /** Toggle manual pause from the Space key or HUD pause button. */
+  togglePause() {
+    this.stopped = !this.stopped
+    if (this.stopped) this.clearInput()
+    this.sound.pause(this.paused)
+    this.wakeView()
+    notify(this.stopped ? 'Jeda · Tekan Spasi untuk lanjut' : '')
+    return this.paused
+  }
+
+  /** Recenter the chase camera behind the active craft. */
+  resetCamera() {
+    this.resetView()
+    this.wakeView()
   }
 
   /** Suspend game input while a modal summary is open. */
@@ -353,6 +376,7 @@ export class Controls {
       clearTimeout(this.lastCursor)
       this.lastCursor = window.setTimeout(() => canvas.classList.add('idle'), 2000)
     }
+    this.wakeView = wake
     const startScreen = document.getElementById('start-screen')!
     const startButton = document.getElementById('start-button')!
     const environment = initialEnvironment(new URLSearchParams(location.search))
@@ -382,12 +406,122 @@ export class Controls {
       sound.unlock()
       wake()
     })
+    let landingNight = false
+    for (const thumb of document.querySelectorAll<HTMLCanvasElement>('[data-env-thumb]')) {
+      const kind = thumb.dataset.envThumb === 'forest' ? 'forest' : 'sea'
+      drawEnvironmentThumb(thumb, kind)
+    }
+
+    const themeBtn = document.getElementById('landing-theme-btn')
+    if (themeBtn) {
+      themeBtn.addEventListener('click', () => {
+        landingNight = !landingNight
+        themeBtn.setAttribute('aria-checked', String(landingNight))
+        startScreen.classList.toggle('landing-night', landingNight)
+      })
+    }
+
+    const soundBtn = document.getElementById('landing-sound-btn')
+    const syncLandingSound = (active: boolean) => {
+      if (!soundBtn) return
+      soundBtn.setAttribute('aria-pressed', String(active))
+      soundBtn.setAttribute('aria-label', active ? 'Suara aktif' : 'Suara mati')
+      soundBtn.innerHTML = active
+        ? '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 9.5v5h4l5 4.2V5.3L7 9.5H3Zm13.4 2.5a4.5 4.5 0 0 0-2.4-4v8a4.5 4.5 0 0 0 2.4-4Zm-2.4-8.3v2.1a7 7 0 0 1 0 12.4v2.1a9 9 0 0 0 0-16.6Z" /></svg>'
+        : '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 9.5v5h4l5 4.2V5.3L7 9.5H3Zm13.6 2.5 2.7 2.7-1.4 1.4-2.7-2.7-2.7 2.7-1.4-1.4 2.7-2.7-2.7-2.7 1.4-1.4 2.7 2.7 2.7-2.7 1.4 1.4-2.7 2.7Z" /></svg>'
+    }
+    if (soundBtn) {
+      soundBtn.addEventListener('click', () => {
+        const active = sound.toggle()
+        syncLandingSound(active)
+        notify(active ? 'Suara aktif' : 'Suara mati')
+      })
+    }
+
+    const renderLandingStats = () => {
+      const stats = loadLandingStats()
+      const grid = document.getElementById('landing-stats-grid')
+      if (grid) {
+        const mins = Math.floor(stats.bestForestSec / 60)
+        const secs = Math.floor(stats.bestForestSec % 60)
+        const bestTime = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+        grid.innerHTML = `
+          <div class="landing-metric"><small>Total Misi</small><b>${stats.missions}</b></div>
+          <div class="landing-metric"><small>Misi Berhasil</small><b>${stats.wins}</b></div>
+          <div class="landing-metric"><small>Korban Selamat</small><b>${stats.rescued}</b></div>
+          <div class="landing-metric"><small>Rekor Hutan</small><b>${bestTime}</b></div>
+        `
+      }
+      const rankList = document.getElementById('landing-rank-list')
+      if (rankList) {
+        if (!stats.records.length) {
+          rankList.innerHTML = `
+            <div class="landing-rank-row"><span>Belum ada catatan misi</span><strong>Mulai Sekarang</strong></div>
+            <div class="landing-rank-row"><span>Target Hutan</span><strong>Bertahan 02:00</strong></div>
+            <div class="landing-rank-row"><span>Target Lautan</span><strong>Selamatkan 5 Korban</strong></div>
+          `
+        } else {
+          rankList.innerHTML = stats.records
+            .slice(0, 4)
+            .map((rec, i) => {
+              const label = rec.mode === 'forest' ? 'Hutan' : 'Lautan'
+              const statusText = rec.outcome === 'success' ? 'Berhasil' : 'Selesai'
+              return `<div class="landing-rank-row"><span>#${i + 1} · ${label} (${rec.vehicle})</span><strong>${statusText} · ${rec.kills} ancaman</strong></div>`
+            })
+            .join('')
+        }
+      }
+    }
+    renderLandingStats()
+    window.addEventListener('landing-stats-updated', renderLandingStats)
+
+    const navBtns = [...document.querySelectorAll<HTMLButtonElement>('.landing-nav-btn[data-landing-tab]')]
+    const landingPanels = [...document.querySelectorAll<HTMLElement>('[data-landing-panel]')]
+    const setLandingTab = (tab: string) => {
+      if (tab === 'play') {
+        setLandingTab('home')
+        startButton.click()
+        return
+      }
+      const target = tab === 'stats' || tab === 'rank' || tab === 'about' ? tab : 'home'
+      if (target === 'stats' || target === 'rank') renderLandingStats()
+      for (const btn of navBtns) {
+        if (btn.dataset.landingTab === target) btn.setAttribute('aria-current', 'page')
+        else btn.removeAttribute('aria-current')
+      }
+      for (const panelEl of landingPanels) {
+        panelEl.hidden = panelEl.dataset.landingPanel !== target
+      }
+    }
+    for (const el of document.querySelectorAll<HTMLElement>('[data-landing-tab]')) {
+      el.addEventListener('click', () => {
+        const tab = el.dataset.landingTab
+        if (tab) setLandingTab(tab)
+      })
+    }
+    window.addEventListener('landing-show-home', () => setLandingTab('home'))
     const settings = document.getElementById('settings')!
     const button = document.getElementById('settings-button')!
     const panel = document.getElementById('settings-panel')!
+    const notice = document.getElementById('notice')
+    const pauseNotice = 'Game dijeda · pengaturan terbuka'
     const showSettings = (open: boolean) => {
+      if (open === !panel.hidden) return
       panel.hidden = !open
       button.setAttribute('aria-expanded', String(open))
+      // Opening the settings drawer pauses the mission and releases held input;
+      // closing it resumes unless the player paused manually or a modal is up.
+      this.settingsOpen = open
+      this.clearInput()
+      this.sound.pause(this.paused)
+      this.drawUntil = performance.now() + 690
+      if (open) {
+        notify(pauseNotice, 0)
+      } else if (notice?.innerText === pauseNotice) {
+        if (this.stopped) notify('Jeda · Tekan Spasi untuk lanjut', 0)
+        else if (this.hidden) notify('Game dijeda · tab tidak aktif', 0)
+        else notify('')
+      }
     }
     button.addEventListener('click', () => {
       showSettings(panel.hidden)
@@ -421,7 +555,7 @@ export class Controls {
       notify(
         this.autoFire
           ? this.forestMode
-            ? 'Tembak otomatis aktif · kendaraan tempur membidik ancaman hutan di depan · Q tembak manual'
+            ? 'Tembak otomatis aktif · kendaraan tempur membidik ancaman hutan dari segala arah · Q tembak manual'
             : 'Tembak otomatis aktif · senapan membidik hiu, pterosaurus, dan spinosaurus yang mengancam · Q tembak manual'
           : this.forestMode
             ? 'Tembak otomatis mati · tahan Q untuk menembak manual di kendaraan tempur'
@@ -531,6 +665,7 @@ export class Controls {
       camera.reset()
       this.touch?.sync()
     }
+    this.resetView = resetCamera
     const clear = () => {
       this.keys.clear()
       this.fingers.clear()
@@ -559,6 +694,13 @@ export class Controls {
         return
       }
       if (this.suspended) return
+      if (this.settingsOpen) {
+        if (event.code === 'Escape') {
+          showSettings(false)
+          canvas.focus({ preventScroll: true })
+        }
+        return
+      }
       if (event.ctrlKey || event.metaKey || event.altKey) return
       const key = event.code
       if (key === 'Space' && settings.contains(event.target as Node)) return
@@ -635,18 +777,19 @@ export class Controls {
         case 'KeyR':
           resetCamera()
           break
-        case 'KeyM':
-          notify(sound.toggle() ? 'Suara aktif' : 'Suara mati')
+        case 'KeyM': {
+          const active = sound.toggle()
+          syncLandingSound(active)
+          notify(active ? 'Suara aktif' : 'Suara mati')
           break
+        }
         case 'KeyL':
           if (this.forestMode) break
           storm.enabled = !storm.enabled
           notify(storm.enabled ? 'Petir aktif' : 'Petir mati')
           break
         case 'Space':
-          this.stopped = !this.stopped
-          sound.pause(this.paused)
-          notify(this.stopped ? 'Jeda · Tekan Spasi untuk lanjut' : '')
+          this.togglePause()
           break
       }
     })
@@ -709,7 +852,7 @@ export class Controls {
   }
 
   get paused() {
-    return this.stopped || this.hidden || this.suspended
+    return this.stopped || this.hidden || this.suspended || this.settingsOpen
   }
   get needsDraw() {
     return !this.paused || performance.now() < this.drawUntil

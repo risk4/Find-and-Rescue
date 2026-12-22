@@ -39,6 +39,10 @@ export interface GunSpec {
   flash: number
   /** 0 = light machine-gun crack, 1 = heavy automatic-cannon thump. */
   tone: number
+  /** Rounds in the ready magazine or belt before the gun runs dry. Absent means an endless feed. */
+  magazine?: number
+  /** Reload pause in seconds after the magazine empties; required when `magazine` is set. */
+  reload?: number
   /** Visible spent cartridge and ejection-port behaviour. */
   casing: CasingSpec
   /** Quadratic air drag constant in 1/m (deceleration = drag * v²). Absent means no drag. */

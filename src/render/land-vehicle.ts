@@ -780,10 +780,7 @@ export function makeLandVehicle(model: LandVehicleModel) {
     if (node instanceof Mesh || node instanceof InstancedMesh) fallbackMeshes.push(node)
   })
   let importedWheelNodes: Object3D[] = []
-  let turretPivot: Group | null = null
-  let turretBaseRotation = 0
-  let turretAngle = 0
-  let turretScanPhase = 0
+  const turretPivots: Group[] = []
   const assetNames: Partial<Record<LandVehicleModel, string>> = {
     humvee: 'russian_gaz_tigr.glb',
     'lynx-kf41': 'kf41_lynx_prototype_armored_warfare.glb',
@@ -841,6 +838,44 @@ export function makeLandVehicle(model: LandVehicleModel) {
               }
             }
           })
+          // A real rotating turret: gather the GLB's turret parts under one vertical
+          // pivot at the ring centre. The simulation owns the azimuth; update()
+          // copies it here so bullets and barrel swing together through a full 360°.
+          loaded.updateMatrixWorld(true)
+          const addTurretPivot = (nodes: Object3D[], x: number, y: number, z: number) => {
+            const pivot = new Group()
+            pivot.name = 'land-vehicle-turret'
+            pivot.position.copy(loaded.worldToLocal(new Vector3(x, y, z)))
+            loaded.add(pivot)
+            loaded.updateMatrixWorld(true)
+            for (const node of nodes) pivot.attach(node)
+            loaded.updateMatrixWorld(true)
+            turretPivots.push(pivot)
+          }
+          if (model === 'humvee') {
+            // The roof ring mount and its machine gun were merged into one skinned mesh.
+            const gun = loaded.getObjectByName('Material2_9')
+            if (gun) addTurretPivot([gun], 0, 2.05, -0.2)
+          } else if (model === 'lynx-kf41') {
+            // The exporter merged the Lynx into one mesh per material, so collect
+            // the turret shell, autocannon, sight, antennas and smoke launchers.
+            const skin = loaded.getObjectByName('Object_15')
+            if (skin) {
+              const ring = new Box3().setFromObject(skin).getCenter(new Vector3())
+              const parts = ['Object_3', 'Object_9', 'Object_11', 'Object_14', 'Object_15', 'Object_16', 'Object_18']
+                .map((name) => loaded.getObjectByName(name))
+                .filter((node): node is Object3D => node !== undefined)
+              addTurretPivot(parts, ring.x, ring.y, ring.z)
+            }
+          } else {
+            // The Bradley keeps its turret in a dedicated `turret_lod` group whose
+            // origin already sits on the turret ring.
+            const turret = loaded.getObjectByName('turret_lod')
+            if (turret) {
+              const ring = turret.getWorldPosition(new Vector3())
+              addTurretPivot([turret], ring.x, ring.y, ring.z)
+            }
+          }
           const externalModel = new Group()
           externalModel.name = `${model}-glb`
           externalModel.add(loaded)
@@ -849,23 +884,6 @@ export function makeLandVehicle(model: LandVehicleModel) {
           loaded.traverse((node) => {
             if (/wheel|road.?wheel|roller|idler|sprocket/i.test(node.name)) importedWheelNodes.push(node)
           })
-          if (model !== 'humvee') {
-            const candidates: Array<{ node: Group; volume: number }> = []
-            loaded.traverse((node) => {
-              if (!(node instanceof Group) || node === loaded || node.children.length === 0) return
-              if (!/turret|tower|turm/i.test(node.name)) return
-              const box = new Box3().setFromObject(node)
-              const size = box.getSize(new Vector3())
-              const volume = size.x * size.y * size.z
-              if (size.x > 0.5 && size.z > 0.5 && volume > 0.2) candidates.push({ node, volume })
-            })
-            candidates.sort((a, b) => a.volume - b.volume)
-            const turret = candidates[0]
-            if (turret) {
-              turretPivot = turret.node
-              turretBaseRotation = turret.node.rotation.y
-            }
-          }
           // Keep procedural running gear when the imported asset has no separately
           // addressable wheel/track parts. Several supplied GLBs merge these into
           // one static mesh, so hiding the fallback would make the vehicle slide.
@@ -927,15 +945,9 @@ export function makeLandVehicle(model: LandVehicleModel) {
     update(vehicle: LandVehicle, _target?: { x: number; z: number } | null) {
       group.position.copy(vehicle.position)
       group.quaternion.copy(vehicle.attitude)
-      // Decorative scan only: do not bind this visual pivot to threat coordinates
-      // or weapon targeting. The turret gently sweeps around its neutral heading.
-      if (turretPivot) {
-        turretScanPhase += 0.006
-        const scan = Math.sin(turretScanPhase) * 0.28
-        const delta = scan - turretAngle
-        turretAngle += Math.max(-1.2 * Math.PI / 180, Math.min(1.2 * Math.PI / 180, delta))
-        turretPivot.rotation.y = turretBaseRotation + turretAngle
-      }
+      // Three's positive Y rotation turns -Z toward -X (left), while the
+      // simulation's positive turret yaw turns starboard.
+      for (const pivot of turretPivots) pivot.rotation.y = -vehicle.turretYaw
       for (const corner of built.corners) {
         corner.mount.position.y = corner.base + vehicle.wheelUp[corner.index]
         if (corner.steer) corner.mount.rotation.y = -vehicle.steer

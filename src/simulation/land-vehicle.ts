@@ -47,13 +47,17 @@ const crewGun: GunSpec = {
   speed: 890,
   range: 750,
   spread: 0.009,
-  muzzle: [0.15, 2.5, -3.1],
+  muzzle: [-0.03, 2.25, -1.18],
   direction: [0, -0.045, -1],
   width: 0.09,
   flash: 0.75,
   tone: 0.3,
+  // One M2A1 ammunition can holds 100 linked .50 BMG rounds, the same ready
+  // box load carried by the M1 Abrams for its commander's M2HB.
+  magazine: 100,
+  reload: 5,
   casing: {
-    port: [0.42, 2.45, -1.8],
+    port: [0.28, 2.16, -0.35],
     velocity: [4.2, 2.5, 1.4],
     length: 0.18,
     radius: 0.035,
@@ -67,13 +71,17 @@ const autocannonLynx: GunSpec = {
   speed: 1000,
   range: 1150,
   spread: 0.0068,
-  muzzle: [0, 2.3, -4.3],
+  muzzle: [0.01, 2.23, -3.66],
   direction: [0, -0.05, -1],
   width: 0.13,
   flash: 1.4,
   tone: 0.82,
+  // The Lance 2.0 turret's dual-feed MK30-2/ABM keeps 200 rounds ready,
+  // matching the 200-round turret magazine of the Puma's MK30-2/ABM.
+  magazine: 200,
+  reload: 7,
   casing: {
-    port: [0.46, 2.25, -2.8],
+    port: [0.34, 2.23, -0.4],
     velocity: [4.5, 2.1, 1.7],
     length: 0.24,
     radius: 0.048,
@@ -87,16 +95,48 @@ const autocannonBradley: GunSpec = {
   speed: 1000,
   range: 1050,
   spread: 0.0072,
-  muzzle: [0, 2.2, -4.0],
+  muzzle: [0.12, 2.5, -2.34],
   direction: [0, -0.05, -1],
   width: 0.125,
   flash: 1.3,
   tone: 0.76,
+  // The Bradley's two ready boxes carry 300 of its 900 25 mm rounds ready to
+  // fire (70 AP in one box and 230 HE in the other).
+  magazine: 300,
+  reload: 8,
   casing: {
-    port: [0.4, 2.15, -2.5],
+    port: [0.36, 2.42, -0.55],
     velocity: [4.4, 2.0, 1.6],
     length: 0.22,
     radius: 0.044,
+  },
+}
+
+/** A rotating weapon station: ring pivot, traverse speed and firing arc relative to the hull. */
+export interface TurretSpec {
+  /** Turret ring pivot in vehicle-local coordinates (x right, y up, z aft). */
+  pivot: [number, number, number]
+  /** Maximum traverse speed in rad/s. */
+  traverse: number
+  /** Traverse and elevation limits relative to the heading; azimuth PI is a full circle. */
+  arc: { azimuth: number; depressed: number; raised: number }
+}
+
+export const landVehicleTurrets: Partial<Record<LandVehicleModel, TurretSpec>> = {
+  humvee: {
+    pivot: [0, 2.05, -0.2],
+    traverse: 2.4,
+    arc: { azimuth: Math.PI, depressed: -1.15, raised: 0.6 },
+  },
+  'lynx-kf41': {
+    pivot: [0, 2.35, 0.41],
+    traverse: 1.9,
+    arc: { azimuth: Math.PI, depressed: -1.15, raised: 0.6 },
+  },
+  'm2-bradley': {
+    pivot: [0.08, 2.45, 0.5],
+    traverse: 2,
+    arc: { azimuth: Math.PI, depressed: -1.15, raised: 0.6 },
   },
 }
 
@@ -200,6 +240,7 @@ export interface LandWorld {
 
 export const defaultLandWorld: LandWorld = { height: groundHeight, grip: surfaceGrip, drag: surfaceDrag }
 
+const wrapAngle = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
 const GRAVITY = 9.81
 const AIR_DENSITY = 1.2
 const MAX_SUBSTEP = 1 / 120
@@ -225,7 +266,11 @@ export class LandVehicle {
   readonly model: LandVehicleModel
   readonly spec: LandVehicleSpec
   readonly gun?: GunSpec
+  /** Rotating weapon station; absent on unarmed vehicles. */
+  readonly turret?: TurretSpec
   heading = 0
+  /** Turret azimuth relative to the hull in rad; zero is forward (-Z), positive turns right. */
+  turretYaw = 0
   throttle = 0
   damage = 0
   pitch = 0
@@ -262,6 +307,7 @@ export class LandVehicle {
     this.model = model
     this.spec = landVehicleSpecs[model]
     this.gun = landVehicleGunSpecs[model]
+    this.turret = landVehicleTurrets[model]
   }
 
   /** Signed speed along the heading in m/s. */
@@ -279,6 +325,7 @@ export class LandVehicle {
   place(x: number, z: number, heading = 0) {
     this.position.set(x, 0, z)
     this.heading = heading
+    this.turretYaw = 0
     this.vx = this.vy = this.vz = 0
     this.pitchRate = this.rollRate = this.yawRate = 0
     this.throttle = this.steerInput = this.steer = 0
@@ -303,6 +350,45 @@ export class LandVehicle {
 
   local(point: Vector3, x: number, y: number, z: number) {
     return point.set(x, y, z).applyQuaternion(this.attitude).add(this.position)
+  }
+
+  /** Slews the turret toward a world-space direction; returns the remaining azimuth error in rad. */
+  traverseTurret(direction: ArrayLike<number>, dt: number) {
+    if (!this.turret) return 0
+    const desired = wrapAngle(Math.atan2(direction[0], -direction[2]) - this.heading)
+    const delta = wrapAngle(desired - this.turretYaw)
+    const limit = this.turret.traverse * Math.max(0, dt)
+    this.turretYaw = wrapAngle(this.turretYaw + clamp(delta, -limit, limit))
+    return wrapAngle(desired - this.turretYaw)
+  }
+
+  /** Brings the turret back onto the hull's forward bearing at traverse speed. */
+  centerTurret(dt: number) {
+    if (!this.turret) return
+    const limit = this.turret.traverse * Math.max(0, dt)
+    this.turretYaw = wrapAngle(this.turretYaw - clamp(this.turretYaw, -limit, limit))
+  }
+
+  /** World position of a hull-local point that turns with the turret (given at zero yaw). */
+  turretLocal(point: Vector3, x: number, y: number, z: number) {
+    if (!this.turret) return this.local(point, x, y, z)
+    const [px, , pz] = this.turret.pivot
+    const dx = x - px
+    const dz = z - pz
+    const c = Math.cos(this.turretYaw)
+    const s = Math.sin(this.turretYaw)
+    return this.local(point, px + dx * c - dz * s, y, pz + dx * s + dz * c)
+  }
+
+  /** World direction of a hull-local vector that turns with the turret (given at zero yaw). */
+  turretDirection(out: Vector3, x: number, y: number, z: number) {
+    if (!this.turret) return out.set(x, y, z).applyQuaternion(this.attitude).normalize()
+    const c = Math.cos(this.turretYaw)
+    const s = Math.sin(this.turretYaw)
+    return out
+      .set(x * c - z * s, y, x * s + z * c)
+      .applyQuaternion(this.attitude)
+      .normalize()
   }
 
   hit(amount: number) {

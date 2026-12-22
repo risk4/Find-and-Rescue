@@ -1,8 +1,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { groundHeight } from '../src/simulation/terrain.ts'
-import { formatForestTime } from '../src/forest/hud.ts'
+import {
+  groundHeight,
+  streamCenterX,
+  terrainExtent,
+  terrainGrid,
+  terrainHeight,
+  trailCenterX,
+  trailDeckHeight,
+  trailHalfWidth,
+  trailLift,
+  trailShoulder,
+} from '../src/simulation/terrain.ts'
+import { formatForestAmmo, formatForestFuel, formatForestProgress, formatForestTime } from '../src/forest/hud.ts'
 import {
   ForestWeather,
   forestWeatherModes,
@@ -52,21 +63,164 @@ test('ForestWeather snaps, blends and tracks the selected mode', () => {
   }
 })
 
-test('forest terrain keeps the trail level and rises into rolling hills', () => {
+test('forest terrain keeps the winding trail corridor level and cuts a left-bank creek', () => {
   for (const z of [-400, -120, 0, 175, 400]) {
-    assert.equal(groundHeight(0, z), 0)
-    assert.equal(groundHeight(6.5, z), 0)
+    const cx = trailCenterX(z)
+    assert.equal(terrainHeight(cx, z), 0)
+    assert.equal(terrainHeight(cx + 6.5, z), 0)
+    assert.equal(groundHeight(cx, z), trailDeckHeight, 'trail surface sits on the drawn road deck')
+    assert.equal(groundHeight(cx + 6.5, z), 0, 'grass beside the trail stays at bare floor level')
+    const sx = streamCenterX(z)
+    assert.ok(
+      terrainHeight(sx, z) < terrainHeight(cx, z) - 0.2 &&
+        terrainHeight(sx, z) < terrainHeight(sx - 7, z) - 0.55,
+      'creek bed cuts below the trail corridor and left bank',
+    )
   }
   let maxHeight = 0
   for (let x = 20; x <= 150; x += 10) {
     for (let z = -400; z <= 400; z += 40) {
-      const h = groundHeight(x, z)
+      const wx = trailCenterX(z) + x
+      const h = terrainHeight(wx, z)
       assert.ok(Number.isFinite(h))
       assert.ok(Math.abs(h) < 35)
       maxHeight = Math.max(maxHeight, Math.abs(h))
+      assert.equal(groundHeight(wx, z), h, 'trail deck only exists over the road ribbon')
     }
   }
   assert.ok(maxHeight > 1, 'off-road terrain should not be flat')
+})
+
+test('trail deck is level across the winding road and ramps smoothly down to the forest floor', () => {
+  assert.ok(trailHalfWidth * 2 < 9.5 + 1e-9, 'road ribbon stays inside the flat corridor')
+  assert.ok(trailShoulder > 0 && trailShoulder < trailHalfWidth)
+  for (const z of [-1900, -300, 0, 540, 1900]) {
+    const cx = trailCenterX(z)
+    for (let x = 0; x <= trailHalfWidth; x += 0.05) {
+      assert.ok(Math.abs(groundHeight(cx + x, z) - groundHeight(cx - x, z)) < 1e-12, 'deck profile is symmetric')
+      const lift = trailLift(cx + x, z)
+      assert.ok(lift >= 0 && lift <= trailDeckHeight)
+      assert.ok(Math.abs(groundHeight(cx + x, z) - terrainHeight(cx + x, z) - lift) < 1e-12)
+    }
+    assert.equal(trailLift(cx, z), trailDeckHeight)
+    assert.ok(Math.abs(trailLift(cx + trailHalfWidth - trailShoulder, z) - trailDeckHeight) < 1e-12)
+    assert.ok(trailLift(cx + trailHalfWidth, z) < 1e-12)
+    assert.equal(trailLift(cx + trailHalfWidth + 3, z), 0)
+  }
+  // No vertical step at the road edge for the suspension to trip over.
+  const step = 0.01
+  let steepest = 0
+  for (let x = 0; x <= trailHalfWidth + 1; x += step) {
+    steepest = Math.max(steepest, Math.abs(trailLift(x + step, 0) - trailLift(x, 0)) / step)
+  }
+  assert.ok(steepest <= trailDeckHeight / trailShoulder + 1e-9, `trail ramp slope ${steepest}`)
+  // The drawn floor mesh samples terrainHeight, so wheels and camera use groundHeight.
+  const forest = readFileSync(new URL('../src/render/forest.ts', import.meta.url), 'utf8')
+  const columns = forest.match(/const columns = \[[\s\S]*?\]/)?.[0] ?? ''
+  for (const stop of [
+    '-trailHalfWidth',
+    '-trailHalfWidth + trailShoulder',
+    '-trailHalfWidth / 2',
+    'trailHalfWidth / 2',
+    'trailHalfWidth - trailShoulder',
+    'trailHalfWidth',
+  ]) {
+    assert.ok(columns.includes(stop), `road ribbon samples break point ${stop}`)
+  }
+  assert.ok(columns.includes('0,'), 'road ribbon is level across the trail centre')
+  assert.match(forest, /positions\.push\(cx \+ x, trailLift\(cx \+ x, z\), z\)/, 'road ribbon follows trailCenterX(z)')
+  assert.doesNotMatch(forest, /road\.position\.y = /, 'road deck height lives in the ribbon, not an offset mesh')
+})
+
+test('rendered forest floor follows the terrain and stays beneath the raised trail deck', () => {
+  const cellOf = (lines, value) => {
+    let lo = 0
+    let hi = lines.length - 1
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1
+      if (lines[mid] <= value) lo = mid
+      else hi = mid
+    }
+    return lo
+  }
+  const meshHeight = (xs, zs, x, z) => {
+    const c = cellOf(xs, x)
+    const r = cellOf(zs, z)
+    const tx = (x - xs[c]) / (xs[c + 1] - xs[c])
+    const tz = (z - zs[r]) / (zs[r + 1] - zs[r])
+    const h00 = terrainHeight(xs[c], zs[r])
+    const h10 = terrainHeight(xs[c + 1], zs[r])
+    const h01 = terrainHeight(xs[c], zs[r + 1])
+    const h11 = terrainHeight(xs[c + 1], zs[r + 1])
+    return (h00 * (1 - tx) + h10 * tx) * (1 - tz) + (h01 * (1 - tx) + h11 * tx) * tz
+  }
+  const full = terrainGrid(false)
+  const compact = terrainGrid(true)
+  for (const { xs, zs } of [full, compact]) {
+    assert.equal(xs[0], -terrainExtent)
+    assert.equal(xs[xs.length - 1], terrainExtent)
+    assert.equal(zs[0], -terrainExtent)
+    assert.equal(zs[zs.length - 1], terrainExtent)
+    assert.ok(xs.includes(0) && zs.includes(0), 'grid lines cross the trail centre')
+    for (let i = 1; i < xs.length; i++) assert.ok(xs[i] > xs[i - 1], 'grid lines are strictly increasing')
+    for (let i = 1; i < zs.length; i++) assert.ok(zs[i] > zs[i - 1])
+  }
+  assert.ok(compact.xs.length * compact.zs.length < full.xs.length * full.zs.length * 0.6)
+  const origin = full.xs.indexOf(0)
+  assert.ok(full.xs[origin + 1] - full.xs[origin] <= 2.5, 'fine cells around the trail')
+  // The dirt trail is a raised ribbon (trailLift): the floor mesh must stay
+  // beneath the road surface so grass never lifts through it along the trail.
+  for (let z = -1900; z <= 1900; z += 13.7) {
+    const cx = trailCenterX(z)
+    for (let x = -trailHalfWidth; x <= trailHalfWidth; x += 0.25) {
+      const wx = cx + x
+      const floor = meshHeight(full.xs, full.zs, wx, z)
+      const deck = trailLift(wx, z)
+      assert.ok(floor < 0.01, `trail pokes through at ${wx}, ${z}`)
+      if (deck > 0.02) assert.ok(floor < deck - 0.012, `floor reaches road deck at ${wx}, ${z}`)
+    }
+  }
+  // The drawn floor has to track the terrain vehicles drive on off-road;
+  // over the trail the road ribbon carries its own deck height.
+  let corridorError = 0
+  let valleyError = 0
+  for (let z = -540; z <= 540; z += 7.3) {
+    for (let x = -100; x <= 100; x += 5.3) {
+      corridorError = Math.max(corridorError, Math.abs(meshHeight(full.xs, full.zs, x, z) - terrainHeight(x, z)))
+    }
+  }
+  for (let z = -700; z <= 700; z += 11) {
+    for (let x = -600; x <= 600; x += 9) {
+      valleyError = Math.max(valleyError, Math.abs(meshHeight(full.xs, full.zs, x, z) - terrainHeight(x, z)))
+    }
+  }
+  assert.ok(corridorError < 0.18, `trail corridor mesh drifts ${corridorError.toFixed(3)} m from terrain`)
+  assert.ok(valleyError < 0.25, `valley mesh drifts ${valleyError.toFixed(3)} m from terrain`)
+
+  // The road ribbon interpolates trailLift between its columns; those columns
+  // sit on every break point, so where the tyres touch the drawn road surface
+  // is exactly groundHeight (bare floor mesh + deck lift).
+  const stops = [
+    -trailHalfWidth,
+    -trailHalfWidth + trailShoulder,
+    -trailHalfWidth / 2,
+    0,
+    trailHalfWidth / 2,
+    trailHalfWidth - trailShoulder,
+    trailHalfWidth,
+  ]
+  let ribbonError = 0
+  for (const z of [-1900, 0, 1900]) {
+    const cx = trailCenterX(z)
+    for (let x = -trailHalfWidth; x <= trailHalfWidth; x += 0.03) {
+      let k = 0
+      while (k < stops.length - 2 && x > stops[k + 1]) k++
+      const t = (x - stops[k]) / (stops[k + 1] - stops[k])
+      const ribbon = trailLift(cx + stops[k], z) * (1 - t) + trailLift(cx + stops[k + 1], z) * t
+      ribbonError = Math.max(ribbonError, Math.abs(ribbon - (groundHeight(cx + x, z) - terrainHeight(cx + x, z))))
+    }
+  }
+  assert.ok(ribbonError < 1e-9, `road ribbon differs from physics deck by ${ribbonError} m`)
 })
 
 test('forest HUD formats the countdown and keeps forest/sea shells separate', () => {
@@ -74,15 +228,43 @@ test('forest HUD formats the countdown and keeps forest/sea shells separate', ()
   assert.equal(formatForestTime(61.2), '01:02')
   assert.equal(formatForestTime(0), '00:00')
   assert.equal(formatForestTime(-5), '00:00')
+  assert.equal(formatForestAmmo({ rounds: 100, magazine: 100, reloading: 0 }), '100/100')
+  assert.equal(formatForestAmmo({ rounds: 12, magazine: 200, reloading: 0 }), '12/200')
+  assert.equal(formatForestAmmo({ rounds: -3, magazine: 300, reloading: 0 }), '0/300')
+  assert.equal(formatForestAmmo({ rounds: Infinity, magazine: Infinity, reloading: 0 }), '∞')
+  assert.equal(formatForestAmmo({ rounds: 0, magazine: 100, reloading: 5 }), 'Memuat 5,0 dtk')
+  assert.equal(formatForestAmmo({ rounds: 0, magazine: 100, reloading: 0.04 }), 'Memuat 0,1 dtk')
+  assert.equal(formatForestAmmo({ rounds: 0, magazine: 100, reloading: 2.31 }), 'Memuat 2,4 dtk')
+  assert.equal(formatForestFuel(1), '100%')
+  assert.equal(formatForestFuel(0.246), '25%')
+  assert.equal(formatForestFuel(-0.2), '0%')
+  assert.equal(formatForestProgress(120, 120), '0%')
+  assert.equal(formatForestProgress(60, 120), '50%')
+  assert.equal(formatForestProgress(0, 120), '100%')
 
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
   for (const id of [
     'forest-hud',
     'forest-time',
     'forest-vehicle',
+    'forest-fuel',
+    'forest-fuel-bar',
+    'forest-ammo',
     'forest-integrity',
+    'forest-integrity-bar',
     'forest-threats',
     'forest-kills',
+    'forest-progress',
+    'forest-minimap',
+    'forest-speedo-value',
+    'forest-speedo-arc',
+    'forest-fuel-gauge-fill',
+    'forest-pause',
+    'forest-fullscreen',
+    'forest-action-camera',
+    'forest-action-siren',
+    'forest-action-repair',
+    'forest-action-help',
     'forest-summary',
     'forest-summary-title',
     'forest-summary-text',
@@ -105,6 +287,10 @@ test('forest HUD formats the countdown and keeps forest/sea shells separate', ()
   assert.match(html, /name="land-vehicle"/)
   assert.ok(html.includes('Ford F-150'))
   assert.ok(html.includes('Lynx KF41'))
+  assert.ok(html.includes('M2HB 100 butir'))
+  assert.ok(html.includes('MK30-2 200 butir'))
+  assert.ok(html.includes('M242 300 butir'))
+  assert.ok(html.includes("forest-ammo[data-state='reload']"), 'reload state has its own HUD colour')
 
   const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
   const hud = readFileSync(new URL('../src/forest/hud.ts', import.meta.url), 'utf8')
@@ -112,12 +298,29 @@ test('forest HUD formats the countdown and keeps forest/sea shells separate', ()
   assert.match(main, /function restartForest\(/)
   assert.match(main, /camera\.update\(landVehicle, forestGround, delta\)/)
   assert.match(main, /forestHud\?\.showSummary\(/)
-  assert.match(main, /sound\.beast\('attack'/)
-  assert.match(main, /sound\.beast\('dead'/)
+  assert.match(main, /Amunisi habis · memuat ulang/)
+  assert.match(main, /Senjata siap/)
+  assert.match(main, /ammo: forestGun/)
+  assert.match(main, /stepCasings\(casings, dt, forestGround\)/)
   assert.match(hud, /class ForestHud/)
+  assert.match(hud, /formatForestAmmo/)
+  assert.ok(hud.includes('Humvee 100 butir'))
+  assert.ok(hud.includes('Lynx KF41 200 butir'))
+  assert.ok(hud.includes('M2 Bradley 300 butir'))
+  assert.ok(hud.includes('Selongsong bekas memantul'))
   assert.match(hud, /help-title/)
   assert.match(render, /loadPreset/)
   assert.match(render, /setWeather/)
   assert.match(render, /#ifdef USE_INSTANCING/)
   assert.match(render, /instanceMatrix \* mvPosition/)
+  assert.match(render, /terrainGrid\(compact\)/)
+  assert.match(render, /polygonOffsetFactor: 2/)
+  assert.match(render, /polygonOffsetFactor: -3/)
+  assert.match(render, /roughnessMap: roadTex\.roughnessMap/)
+  assert.match(render, /fenceRuns/)
+  assert.match(render, /fernTexture/)
+  assert.match(render, /streamGeometry/)
+  assert.match(render, /PMREMGenerator/)
+  assert.match(main, /MudSpray/)
+  assert.match(main, /setSunShaft/)
 })

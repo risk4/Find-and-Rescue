@@ -1,9 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { Quaternion, Vector3 } from 'three'
+import { Euler, Quaternion, Vector3 } from 'three'
 import { boatSpecs, helicopterSpecs } from '../src/simulation/models.ts'
 import { Gun, stepCasings } from '../src/simulation/guns.ts'
+import { groundHeight, terrainHeight, trailDeckHeight } from '../src/simulation/terrain.ts'
 import { Helicopter } from '../src/simulation/helicopter.ts'
 import { Vessel } from '../src/simulation/vessel.ts'
 import { Casings } from '../src/render/casings.ts'
@@ -157,6 +158,217 @@ test('Spent casings tumble under gravity and vanish at the sea or lifetime limit
   ]
   stepCasings(expiring, 0.2, { height: () => -1000 })
   assert.equal(expiring.length, 0)
+})
+
+test('Spent casings bounce, roll and come to rest on solid ground instead of vanishing on contact', () => {
+  const road = { height: () => 0, grip: () => 0.86, drag: () => 0.032 }
+  const casings = [
+    {
+      x: 0,
+      y: 1.2,
+      z: 0,
+      vx: 3,
+      vy: 0,
+      vz: 0,
+      age: 0,
+      life: 30,
+      length: 0.22,
+      radius: 0.044,
+      spinX: 4,
+      spinY: -2,
+      spinZ: 5,
+      phaseX: 0.3,
+      phaseY: 1.1,
+      phaseZ: 0.2,
+    },
+  ]
+  let touchedX = null
+  for (let i = 0; i < 300; i++) {
+    stepCasings(casings, 1 / 60, road)
+    assert.equal(casings.length, 1, 'the casing stays in the world after landing')
+    const casing = casings[0]
+    if (touchedX === null && casing.y <= casing.radius + 1e-6) touchedX = casing.x
+  }
+  assert.ok(touchedX !== null, 'the casing reaches the ground')
+  const casing = casings[0]
+  assert.equal(casing.resting, true)
+  assert.ok(casing.bounces >= 1)
+  assert.ok(casing.x > touchedX + 0.05, 'it rolls along the road after first contact')
+  assert.ok(Math.abs(casing.y - casing.radius) < 1e-9, 'rests on top of the surface')
+  assert.equal(casing.vx, 0)
+  assert.equal(casing.vy, 0)
+  assert.equal(casing.vz, 0)
+  assert.equal(casing.spinX, 0)
+  assert.equal(casing.spinY, 0)
+  assert.equal(casing.spinZ, 0)
+  assert.ok(Math.abs(casing.y - (road.height(casing.x, casing.z) + casing.radius)) < 1e-9)
+
+  const restX = casing.x
+  const restZ = casing.z
+  for (let i = 0; i < 60; i++) stepCasings(casings, 1 / 60, road)
+  assert.equal(casings.length, 1)
+  assert.equal(casings[0].x, restX)
+  assert.equal(casings[0].z, restZ)
+
+  // A settled cartridge lies on its side: the cylinder's local Y axis is horizontal.
+  const axis = new Vector3(0, 1, 0).applyEuler(new Euler(casing.phaseX, casing.phaseY, casing.phaseZ))
+  assert.ok(Math.abs(axis.y) < 1e-6, `resting axis ${axis.toArray()}`)
+})
+
+test('Bounce height depends on the surface and road drag lets brass roll farther than grass', () => {
+  const surfaces = {
+    road: { height: () => 0, grip: () => 0.86, drag: () => 0.032 },
+    grass: { height: () => 0, grip: () => 0.52, drag: () => 0.13 },
+  }
+  const make = (over) => ({
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    age: 0,
+    life: 30,
+    length: 0.2,
+    radius: 0.04,
+    spinX: 2,
+    spinY: 1,
+    spinZ: 3,
+    phaseX: 0.4,
+    phaseY: 0.9,
+    phaseZ: 0.1,
+    ...over,
+  })
+  const settle = (surface, casing, seconds) => {
+    const casings = [casing]
+    let hit = false
+    let peakAfterHit = 0
+    for (let i = 0; i < seconds * 60 && casings.length; i++) {
+      stepCasings(casings, 1 / 60, surface)
+      if (!casings.length) break
+      const c = casings[0]
+      if ((c.bounces ?? 0) > 0) hit = true
+      if (hit) peakAfterHit = Math.max(peakAfterHit, c.y - c.radius)
+    }
+    return { casing: casings[0], peakAfterHit }
+  }
+
+  const roadDrop = settle(surfaces.road, make({ y: 3 }), 6)
+  const grassDrop = settle(surfaces.grass, make({ y: 3 }), 6)
+  assert.ok(roadDrop.casing.resting && grassDrop.casing.resting)
+  assert.ok(roadDrop.casing.bounces >= 2, `road bounce count ${roadDrop.casing.bounces}`)
+  assert.ok(roadDrop.peakAfterHit > 0.1 && roadDrop.peakAfterHit < 1, `first rebound ${roadDrop.peakAfterHit} m`)
+  assert.ok(
+    roadDrop.peakAfterHit > grassDrop.peakAfterHit,
+    `firmer road rebounds higher (${roadDrop.peakAfterHit} vs ${grassDrop.peakAfterHit})`,
+  )
+
+  const roadRoll = settle(surfaces.road, make({ y: 0.15, vx: 4 }), 6)
+  const grassRoll = settle(surfaces.grass, make({ y: 0.15, vx: 4 }), 6)
+  assert.ok(roadRoll.casing.resting && grassRoll.casing.resting)
+  assert.ok(roadRoll.casing.x > grassRoll.casing.x * 1.15, `road ${roadRoll.casing.x} m vs grass ${grassRoll.casing.x} m`)
+})
+
+test('Casings settle on the raised road deck or on the forest floor beneath it', () => {
+  const forest = {
+    height: groundHeight,
+    grip: () => 0.86,
+    drag: () => 0.032,
+  }
+  assert.ok(
+    Math.abs(groundHeight(0, 10) - terrainHeight(0, 10) - trailDeckHeight) < 1e-9,
+    'the road at x=0 sits on the deck above the terrain',
+  )
+  for (const [x, z, onDeck] of [
+    [0, 10, true],
+    [6.2, 10, false],
+  ]) {
+    const casings = [
+      {
+        x,
+        y: groundHeight(x, z) + 0.8,
+        z,
+        vx: 0.6,
+        vy: 0,
+        vz: 0.2,
+        age: 0,
+        life: 30,
+        length: 0.2,
+        radius: 0.04,
+        spinX: 3,
+        spinY: 1,
+        spinZ: 4,
+        phaseX: 0.2,
+        phaseY: 0.5,
+        phaseZ: 0.3,
+      },
+    ]
+    for (let i = 0; i < 600 && casings.length; i++) stepCasings(casings, 1 / 60, forest)
+    const casing = casings[0]
+    assert.ok(casing && casing.resting, `casing settles at x=${x}`)
+    assert.ok(Math.abs(casing.y - casing.radius - groundHeight(casing.x, casing.z)) < 1e-9)
+    if (onDeck) {
+      assert.ok(Math.abs(casing.x) < 4.75, 'still on the deck')
+      assert.ok(casing.y - casing.radius - terrainHeight(casing.x, casing.z) > trailDeckHeight * 0.9)
+    } else {
+      assert.ok(Math.abs(casing.x) > 5.2, 'still on the grass beside the road')
+      assert.ok(Math.abs(groundHeight(casing.x, casing.z) - terrainHeight(casing.x, casing.z)) < 1e-9)
+    }
+  }
+})
+
+test('Ground casings keep resting until their lifetime expires, while water swallows them on contact', () => {
+  const road = { height: () => 0, grip: () => 0.86, drag: () => 0.032 }
+  const landed = [
+    {
+      x: 0,
+      y: 0.5,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      age: 0,
+      life: 1.2,
+      length: 0.2,
+      radius: 0.04,
+      spinX: 1,
+      spinY: 2,
+      spinZ: 3,
+      phaseX: 0,
+      phaseY: 0,
+      phaseZ: 0,
+    },
+  ]
+  for (let i = 0; i < 50; i++) stepCasings(landed, 1 / 60, road)
+  assert.equal(landed.length, 1, 'still resting after its last bounce')
+  assert.equal(landed[0].resting, true)
+  for (let i = 0; i < 30; i++) stepCasings(landed, 1 / 60, road)
+  assert.equal(landed.length, 0, 'fades once its lifetime ends')
+
+  const wet = [
+    {
+      x: 0,
+      y: 0.3,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      age: 0,
+      life: 30,
+      length: 0.2,
+      radius: 0.04,
+      spinX: 1,
+      spinY: 2,
+      spinZ: 3,
+      phaseX: 0,
+      phaseY: 0,
+      phaseZ: 0,
+    },
+  ]
+  stepCasings(wet, 1 / 60, { height: () => 0 })
+  assert.equal(wet.length, 1, 'not yet touching the sea')
+  for (let i = 0; i < 30 && wet.length; i++) stepCasings(wet, 1 / 60, { height: () => 0 })
+  assert.equal(wet.length, 0, 'sea contact still removes the case')
 })
 
 test('Casing renderer uses one instanced mesh and supports an explicit reset', () => {

@@ -1,5 +1,5 @@
 import { randomStream } from './math.ts'
-import { groundHeight } from './terrain.ts'
+import { groundHeight, streamCenterX, trailCenterX } from './terrain.ts'
 
 export type TreeDetail = 'near' | 'far'
 
@@ -128,9 +128,10 @@ export function generateForestLayout(seed = 0x51f0e57, compact = false): ForestL
     for (const side of [-1, 1]) {
       for (let z = band.z0; z <= band.z1; z += band.cell) {
         for (let x = band.x0; x <= band.x1; x += band.cell) {
-          const px = (x + (rand() - 0.5) * band.cell * 0.92) * side
           const pz = z + (rand() - 0.5) * band.cell * 0.92
+          const px = trailCenterX(pz) + (x + (rand() - 0.5) * band.cell * 0.92) * side
           if (rand() > band.density * densityScale) continue
+          if (Math.abs(px - streamCenterX(pz)) < 4.2) continue
           const chosen = pickSpecies()
           const variant = rand() < 0.5 ? 0 : 1
           const scale = chosen.scale * (0.86 + rand() * 0.34)
@@ -168,44 +169,49 @@ export function generateForestLayout(seed = 0x51f0e57, compact = false): ForestL
     }
   }
 
-  // Bushes fill the trail edges; vehicles push straight through them.
+  // Low shrubs fill the trail edges; vehicles push straight through them
+  // without disappearing inside the foliage.
   const bushes: BushPlacement[] = []
   const bushCount = Math.round((compact ? 26 : 62) * densityScale)
   for (let i = 0; i < bushCount; i++) {
     const side = rand() > 0.5 ? 1 : -1
-    const px = side * (7 + rand() * 30)
     const pz = -520 + rand() * 1040
+    const px = trailCenterX(pz) + side * (8.5 + rand() * 30)
+    if (Math.abs(px - streamCenterX(pz)) < 3.6) continue
     const shade = 0.78 + rand() * 0.2
     bushes.push({
       x: px,
       y: groundHeight(px, pz),
       z: pz,
-      scale: 0.13 + rand() * 0.1,
+      scale: 0.065 + rand() * 0.05,
       yaw: rand() * Math.PI * 2,
       leaf: [shade * 0.9, shade, shade * 0.82],
     })
   }
 
-  // Scattered boulders along the verges.
+  // Scattered boulders along the verges and creek banks.
   const rocks: RockPlacement[] = []
-  const rockCount = compact ? 45 : 110
+  const rockCount = compact ? 55 : 135
   for (let i = 0; i < rockCount; i++) {
-    const side = rand() > 0.5 ? 1 : -1
-    const size = 0.35 + rand() * 1.25
-    const px = side * (6.5 + rand() * 46)
     const pz = -480 + rand() * 960
+    const alongStream = i % 3 === 0
+    const side = rand() > 0.5 ? 1 : -1
+    const size = alongStream ? 0.45 + rand() * 1.1 : 0.35 + rand() * 1.25
+    const px = alongStream
+      ? streamCenterX(pz) + side * (2.6 + rand() * 2.2)
+      : trailCenterX(pz) + side * (6.5 + rand() * 46)
     const sx = size
     const sy = size * (0.55 + rand() * 0.5)
     const sz = size * (0.7 + rand() * 0.6)
-    const y = groundHeight(px, pz) + size * 0.24
+    const y = groundHeight(px, pz) + size * 0.22
     const rx = rand() * Math.PI
     const ry = rand() * Math.PI
     const rz = rand() * Math.PI
     const shade = 0.72 + rand() * 0.35
     const radius = 0.5 * (sx + sz) * 0.85
-    const solid = size * 0.24 + sy > 0.65
+    const solid = size * 0.22 + sy > 0.65
     rocks.push({ x: px, y, z: pz, sx, sy, sz, rx, ry, rz, shade, radius, solid })
-    if (solid) obstacles.push({ x: px, z: pz, r: radius, h: size * 0.24 + sy })
+    if (solid) obstacles.push({ x: px, z: pz, r: radius, h: size * 0.22 + sy })
   }
 
   return { trees, bushes, rocks, obstacles }

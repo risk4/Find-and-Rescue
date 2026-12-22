@@ -10,9 +10,11 @@ import {
   maxForestThreats,
   waveComposition,
 } from '../src/simulation/forest-threats.ts'
-import { stepTracers } from '../src/simulation/guns.ts'
+import { Gun, stepTracers } from '../src/simulation/guns.ts'
+import { Vector3 } from 'three'
 import { LandVehicle } from '../src/simulation/land-vehicle.ts'
-import { groundHeight } from '../src/simulation/terrain.ts'
+import { makeForestThreatView } from '../src/render/forest-threats.ts'
+import { groundHeight, trailCenterX } from '../src/simulation/terrain.ts'
 import { pickTarget } from '../src/rescue/autofire.ts'
 
 function advance(threats, seconds, player = { x: 0, z: 0 }) {
@@ -201,11 +203,88 @@ test('Auto-fire and tracers acknowledge forest threat kinds', () => {
   assert.equal(tracers.length, 0)
 })
 
+test('Turrets on armed forest vehicles slew onto a rear threat before firing from the rotated muzzle', () => {
+  const dt = 1 / 60
+  const ground = { height: groundHeight, grip: () => 0.8, drag: () => 0.04 }
+  for (const model of ['humvee', 'lynx-kf41', 'm2-bradley']) {
+    const vehicle = new LandVehicle(model)
+    vehicle.place(0, 0, 0)
+    vehicle.step(dt, { thrust: 0, turn: 0 }, ground)
+    const gun = vehicle.gun
+    const turret = vehicle.turret
+    assert.ok(gun && turret)
+    // One wolf directly behind the stationary vehicle (world +Z; the hull faces -Z).
+    const threatY = groundHeight(0, 32)
+    const wolf = {
+      kind: 'wolf',
+      id: 901,
+      state: 'chase',
+      x: 0,
+      y: threatY,
+      z: 32,
+      heading: Math.PI,
+      speed: 0,
+      vx: 0,
+      vz: 0,
+    }
+    const parts = [
+      {
+        kind: 'wolf',
+        id: 901,
+        x: 0,
+        y: threatY + forestThreatSpecs.wolf.height * 0.55,
+        z: 32,
+        radius: forestThreatSpecs.wolf.radius,
+      },
+    ]
+    const carrier = {
+      attitude: vehicle.attitude,
+      velocity: vehicle.velocity,
+      local: (out, x, y, z) => vehicle.turretLocal(out, x, y, z),
+    }
+    const weapon = new Gun(gun)
+    const muzzle = new Vector3()
+    const tracers = []
+    let firingTick = -1
+    for (let tick = 0; tick < 480 && firingTick < 0; tick++) {
+      vehicle.turretLocal(muzzle, ...gun.muzzle)
+      const pick = pickTarget(
+        {
+          x: muzzle.x,
+          y: muzzle.y,
+          z: muzzle.z,
+          heading: vehicle.heading,
+          speed: gun.speed,
+          range: gun.range,
+          arc: turret.arc,
+        },
+        [wolf],
+        parts,
+      )
+      assert.ok(pick.fire, `${model} can solve a threat directly behind the hull`)
+      const error = vehicle.traverseTurret(pick.fire.dir, dt)
+      const firing = Math.abs(error) <= 0.035
+      if (firing) firingTick = tick
+      else assert.equal(weapon.update(dt, carrier, false, tracers, undefined, pick.fire.dir), 0)
+      if (firing) weapon.update(dt, carrier, true, tracers, undefined, pick.fire.dir)
+    }
+    assert.ok(firingTick > 20, `${model} holds fire while the turret slews`)
+    assert.ok(firingTick < 240, `${model} swings onto the rear target promptly`)
+    assert.ok(Math.abs(Math.abs(vehicle.turretYaw) - Math.PI) < 0.036, `${model} turret reaches the rear`)
+    assert.ok(tracers.length > 0, `${model} opens fire once aligned`)
+    const first = tracers[0]
+    assert.ok(first.vz > gun.speed * 0.75, `${model} round heads toward the rear target`)
+    const expected = vehicle.turretLocal(new Vector3(), ...gun.muzzle)
+    assert.ok(Math.hypot(first.x - expected.x, first.z - expected.z) < 0.02, `${model} round leaves the rotated muzzle`)
+    assert.ok(expected.z > 0.5, `${model} rotated muzzle now sits behind the hull`)
+  }
+})
+
 test('Forest chase camera tracks elevated terrain instead of clipping below it', () => {
   const camera = new Chase()
   camera.resize(16 / 9)
   const vehicle = new LandVehicle('f150')
-  vehicle.position.set(60, 0, -120)
+  vehicle.position.set(trailCenterX(-120) + 60, 0, -120)
   vehicle.position.y = groundHeight(vehicle.position.x, vehicle.position.z)
   vehicle.heading = 0.35
   assert.ok(vehicle.position.y > 0.5, 'test point should be on elevated ground')
@@ -214,4 +293,18 @@ test('Forest chase camera tracks elevated terrain instead of clipping below it',
   const { x, y, z } = camera.camera.position
   assert.ok(y > groundHeight(x, z) + 0.95)
   assert.ok(Math.abs(y - vehicle.position.y - 2.5) < 2.5)
+})
+
+test('Forest threat view renders a red threat ring and floating alert marker', () => {
+  const threats = new ForestThreats(0x22)
+  advance(threats, 3)
+  const view = makeForestThreatView()
+  view.update(threats.list, 1.2, 1 / 60)
+  // First 18 children are impact spheres; remaining children are threat root groups.
+  const threatRoots = view.group.children.slice(18)
+  assert.equal(threatRoots.length, threats.list.length)
+  for (const root of threatRoots) {
+    assert.ok(root.children.some((child) => child.type === 'Mesh' && child.geometry?.type === 'RingGeometry'))
+    assert.ok(root.children.some((child) => child.type === 'Sprite'))
+  }
 })

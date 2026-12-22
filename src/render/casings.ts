@@ -41,11 +41,7 @@ export class Casings {
     for (let i = 0; i < count; i++) {
       const casing = casings[offset + i]
       this.dummy.position.set(casing.x, casing.y, casing.z)
-      this.dummy.rotation.set(
-        casing.phaseX + casing.age * casing.spinX,
-        casing.phaseY + casing.age * casing.spinY,
-        casing.phaseZ + casing.age * casing.spinZ,
-      )
+      this.dummy.rotation.set(casing.phaseX, casing.phaseY, casing.phaseZ)
       this.dummy.scale.set(casing.radius, casing.length, casing.radius)
       this.dummy.updateMatrix()
       this.mesh.setMatrixAt(i, this.dummy.matrix)

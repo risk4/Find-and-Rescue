@@ -1,6 +1,7 @@
 uniform sampler2D frame, tight, broad, halo;
-uniform float uTime, uIris, uWet, uFlash, uExposure, uRain;
+uniform float uTime, uIris, uWet, uFlash, uExposure, uRain, uSunShaft;
 uniform vec2 uSize;
+uniform vec3 uSunScreen;
 float hash(vec2 p) {
   vec3 p3=fract(p.xyx*.1031);
   p3+=dot(p3,p3.yzx+33.33);
@@ -82,6 +83,23 @@ void main() {
     col = col*(1.-.14*wet.z)+vec3(.078,.105,.133)*wet.w*(1.+2.1*uFlash);
   }
   col += soft(tight,uv,3.7)*.113 + soft(broad,uv,12.)*.201 + soft(halo,uv,28.)*.27;
+  if (uSunShaft > 0.001 && uSunScreen.z > 0.001) {
+    vec2 sunUv = uSunScreen.xy;
+    vec2 delta = (sunUv - uv) * (0.78 / 12.0);
+    vec2 sampleUv = uv;
+    float weight = 1.0;
+    vec3 shafts = vec3(0.0);
+    for (int i = 0; i < 12; i++) {
+      sampleUv += delta;
+      vec2 clamped = clamp(sampleUv, vec2(0.002), vec2(0.998));
+      vec3 s = texture2D(tight, clamped).rgb;
+      float bright = smoothstep(0.62, 1.55, max(max(s.r, s.g), s.b));
+      shafts += s * bright * weight;
+      weight *= 0.89;
+    }
+    float radial = exp(-1.15 * length(uv - sunUv));
+    col += shafts * (uSunShaft * uSunScreen.z * (0.35 + 0.65 * radial) / 12.0) * vec3(1.0, 0.9, 0.68);
+  }
   col *= uIris*(1.-.186*dot(v,v)) * uExposure;
   vec3 c = grade(col);
   c += (hash(gl_FragCoord.xy+fract(uTime)*173.)-.5) * .018;

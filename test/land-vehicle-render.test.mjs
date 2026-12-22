@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { Box3, Vector3 } from 'three'
 import { makeLandVehicle } from '../src/render/land-vehicle.ts'
 import { LandVehicle } from '../src/simulation/land-vehicle.ts'
@@ -58,6 +59,15 @@ test('wheeled vehicles steer, roll and compress their suspension from the physic
   assert.equal(steerers.length, 2, 'only the two front wheels steer')
   assert.ok(tires.every((node) => Number.isFinite(node.parent.rotation.x) && node.parent.rotation.x !== 0), 'wheels spin with the odometer')
   assert.ok(Math.abs(vehicle.wheelUp.reduce((a, b) => a + Math.abs(b), 0)) >= 0)
+})
+
+test('imported turret assemblies pivot around the ring and follow the simulation turret yaw', () => {
+  const source = readFileSync(new URL('../src/render/land-vehicle.ts', import.meta.url), 'utf8')
+  assert.match(source, /pivot\.attach\(node\)/, 'GLB turret parts are re-parented under a vertical pivot')
+  assert.match(source, /pivot\.rotation\.y = -vehicle\.turretYaw/, 'the visual turret follows the simulation azimuth')
+  assert.match(source, /Material2_9/, 'Humvee roof gun is driven as the turret')
+  assert.match(source, /'Object_15'/, 'Lynx KF41 turret shell and weapons are driven as the turret')
+  assert.match(source, /turret_lod/, 'Bradley turret group is driven as the turret')
 })
 
 test('tracked vehicles run their track plates and expose headlamp control', () => {

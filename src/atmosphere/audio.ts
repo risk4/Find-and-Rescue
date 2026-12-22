@@ -37,6 +37,9 @@ class Mixer {
   private readonly whine: OscillatorNode[] = []
   private readonly turbine: GainNode
   private readonly blades: Noise
+  private readonly sirenGain: GainNode
+  private readonly sirenOsc: OscillatorNode
+  private readonly sirenLfo: OscillatorNode
   private readonly rand = randomStream(952)
   private lastImpact = -2
   constructor() {
@@ -137,6 +140,21 @@ class Mixer {
       osc.connect(level).connect(this.turbine)
       this.whine.push(osc)
     }
+    this.sirenGain = ctx.createGain()
+    this.sirenGain.gain.value = 0
+    const sirenFilter = ctx.createBiquadFilter()
+    sirenFilter.type = 'lowpass'
+    sirenFilter.frequency.value = 1650
+    this.sirenOsc = ctx.createOscillator()
+    this.sirenOsc.type = 'sawtooth'
+    this.sirenOsc.frequency.value = 690
+    this.sirenLfo = ctx.createOscillator()
+    this.sirenLfo.type = 'sine'
+    this.sirenLfo.frequency.value = 0.72
+    const sirenDepth = ctx.createGain()
+    sirenDepth.gain.value = 175
+    this.sirenLfo.connect(sirenDepth).connect(this.sirenOsc.frequency as unknown as AudioNode)
+    this.sirenOsc.connect(sirenFilter).connect(this.sirenGain).connect(this.bow)
   }
 
   start() {
@@ -145,6 +163,8 @@ class Mixer {
     for (const osc of this.harmonics) osc.start()
     for (const osc of this.whine) osc.start()
     this.chop.start()
+    this.sirenOsc.start()
+    this.sirenLfo.start()
     this.blades.source.start(0, this.rand() * 5)
     for (const osc of this.calls) osc.start()
   }
@@ -458,6 +478,11 @@ class Mixer {
     const now = this.context.currentTime
     this.master.gain.setTargetAtTime(active ? 0.56 : 0, now, active ? 0.175 : 0.055)
   }
+
+  setSiren(on: boolean) {
+    const now = this.context.currentTime
+    this.sirenGain.gain.setTargetAtTime(on ? 0.14 : 0, now, 0.06)
+  }
 }
 
 export class StormAudio {
@@ -466,6 +491,7 @@ export class StormAudio {
   private running = false
   private muted = false
   private paused = false
+  private sirenOn = false
   private nextThunder = Infinity
 
   constructor() {
@@ -501,6 +527,11 @@ export class StormAudio {
   pause(value: boolean) {
     this.paused = value
     this.sync()
+  }
+  setSiren(on: boolean) {
+    this.sirenOn = on
+    if (on) this.unlock()
+    this.mix?.setSiren(this.sirenOn)
   }
   private sync() {
     if (!this.mix || !this.started) return

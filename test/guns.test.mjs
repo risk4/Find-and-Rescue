@@ -30,6 +30,12 @@ function checkGunSpec(spec, label) {
   }
   assert.ok(spec.spread >= 0 && spec.spread < 0.1, `${label}.spread`)
   assert.ok(spec.tone >= 0 && spec.tone <= 1, `${label}.tone`)
+  if (spec.magazine === undefined) {
+    assert.equal(spec.reload, undefined, `${label}.reload needs a magazine`)
+  } else {
+    assert.ok(Number.isInteger(spec.magazine) && spec.magazine > 0, `${label}.magazine`)
+    assert.ok(Number.isFinite(spec.reload) && spec.reload > 0, `${label}.reload`)
+  }
   assert.equal(spec.muzzle.length, 3)
   assert.ok(spec.muzzle.every(Number.isFinite))
   assert.equal(spec.direction.length, 3)
@@ -84,6 +90,93 @@ test('Gun cadence follows RPM, resets on release and caps per-frame shots', () =
   const many = []
   assert.equal(burst.update(10, craft, true, many), 8, 'large tick is capped')
   assert.equal(many.length, 8)
+})
+
+test('A magazine gun empties, pauses to reload and then resumes firing', () => {
+  const spec = { ...boatSpecs.rbs3.gun, magazine: 10, reload: 2 }
+  const craft = craftAt()
+  const gun = new Gun(spec, 7)
+  assert.equal(gun.magazine, 10)
+  assert.equal(gun.reloadTime, 2)
+  assert.equal(gun.rounds, 10)
+  assert.equal(gun.reloading, false)
+  const out = []
+  const dt = 1 / 60
+  let elapsed = 0
+  while (gun.rounds > 0 && elapsed < 5) {
+    gun.update(dt, craft, true, out)
+    elapsed += dt
+  }
+  assert.equal(gun.rounds, 0)
+  assert.equal(out.length, 10, 'fires exactly the ready magazine')
+  assert.equal(gun.rounds, 0)
+  assert.equal(gun.reloading, true, 'reload starts as soon as the last round leaves')
+  assert.equal(gun.reloadRemaining, 2)
+
+  // Holding the trigger through the pause produces nothing until the reload completes.
+  const duringReload = out.length
+  for (let i = 0; i < 30; i++) {
+    assert.equal(gun.update(dt, craft, true, out), 0)
+    assert.equal(gun.rounds, 0)
+    assert.equal(gun.reloading, true)
+  }
+  assert.equal(out.length, duringReload)
+  assert.ok(Math.abs(gun.reloadRemaining - 1.5) < 1e-6, `remaining ${gun.reloadRemaining}`)
+
+  // Releasing the trigger does not cancel the reload; the gun is full again afterwards.
+  let firedDuringPause = 0
+  for (let i = 0; i < 29; i++) firedDuringPause += gun.update(dt, craft, false, out)
+  assert.equal(firedDuringPause, 0)
+  assert.equal(gun.reloading, true, 'still reloading one second into the pause')
+  // The short pause in the trigger press stays inside the reload for a few frames.
+  assert.ok(gun.update(0.25, craft, false, out) === 0)
+  assert.equal(gun.reloading, true, 'a quarter second short of the full pause')
+  gun.update(0.8, craft, false, out)
+  assert.equal(gun.reloading, false)
+  assert.equal(gun.rounds, 10, 'a completed reload refills the magazine')
+  assert.equal(out.length, duringReload, 'releasing the trigger keeps the fresh magazine')
+
+  // Pressing the trigger again fires from the refilled magazine.
+  assert.equal(gun.update(dt, craft, true, out), 1)
+  assert.equal(gun.rounds, 9)
+
+  // Partial magazines are kept while the trigger is released; only an empty one reloads.
+  gun.update(0.5, craft, false, out)
+  assert.equal(gun.rounds, 9)
+  assert.equal(gun.reloading, false)
+
+  // Seeded guns with the same magazine behave identically across a reload cycle.
+  const runCycle = () => {
+    const sample = new Gun(spec, 7)
+    const rounds = []
+    for (let i = 0; i < 60; i++) sample.update(1 / 60, craft, true, rounds)
+    return { rounds, roundsLeft: sample.rounds, reloading: sample.reloadRemaining, shots: sample.shots }
+  }
+  assert.deepEqual(runCycle(), runCycle(), 'reload state stays deterministic')
+})
+
+test('Reload completion can share a tick with the next shot and respects the per-frame cap', () => {
+  const spec = { ...boatSpecs.rbs3.gun, magazine: 20, reload: 1 }
+  const craft = craftAt()
+  const gun = new Gun(spec, 11)
+  const out = []
+  assert.equal(gun.update(10, craft, true, out), 8, 'large tick stays capped at eight rounds')
+  assert.equal(gun.rounds, 12)
+  gun.rounds = 1
+  gun.reloadRemaining = 0.5
+  // The reload completes early in a long tick; the trigger then fires from the full magazine.
+  const fired = gun.update(0.6, craft, true, out)
+  assert.ok(fired >= 1 && fired <= 8)
+  assert.equal(gun.reloading, false)
+  assert.ok(gun.rounds > 1, `refilled and fired: ${gun.rounds} left`)
+
+  // With a zero-length reload the gun still runs dry for at most the cadence interval.
+  const instant = new Gun({ ...boatSpecs.rbs3.gun, magazine: 2, reload: 0 }, 13)
+  const smallOut = []
+  let shots = 0
+  for (let i = 0; i < 60; i++) shots += instant.update(1 / 60, craft, true, smallOut)
+  assert.ok(shots > 2, 'zero-delay reloads keep cycling after the two-round magazine')
+  assert.equal(instant.reloading, false)
 })
 
 test('Rounds spawn at the muzzle inside the spread cone and follow craft attitude', () => {

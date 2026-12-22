@@ -1,22 +1,37 @@
 import {
+  AnimationMixer,
+  Box3,
   BoxGeometry,
+  CanvasTexture,
   ConeGeometry,
   CylinderGeometry,
+  DoubleSide,
   Group,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
   Object3D,
+  Quaternion,
+  RingGeometry,
   SphereGeometry,
+  Sprite,
+  SpriteMaterial,
+  SRGBColorSpace,
+  Vector3,
+  type AnimationAction,
+  type AnimationClip,
   type BufferGeometry,
   type Material,
 } from 'three'
-import type { ForestThreat, ForestThreatKind } from '../simulation/forest-threats.ts'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
+import { forestThreatSpecs, type ForestThreat, type ForestThreatKind } from '../simulation/forest-threats.ts'
 
 const unitBox = new BoxGeometry(1, 1, 1)
 const unitSphere = new SphereGeometry(1, 10, 8)
 const unitCone = new ConeGeometry(1, 1, 8)
 const unitCylinder = new CylinderGeometry(1, 1, 1, 8)
+const unitRing = new RingGeometry(0.92, 1.22, 28)
 
 const materials = {
   wolf: new MeshStandardMaterial({ color: 0x7c8288, roughness: 0.95 }),
@@ -36,11 +51,280 @@ const materials = {
 }
 
 type Entry = {
+  kind: ForestThreatKind
   group: Group
+  visual: Group
+  ring: Mesh
+  badge: Sprite
+  radius: number
+  height: number
   legs: Object3D[]
   arms: Object3D[]
   rate: number
   amplitude: number
+  jitter: number
+  model: boolean
+  pose: ModelPose | null
+}
+
+function makeAlertMaterial() {
+  if (typeof document === 'undefined') {
+    return new SpriteMaterial({ color: 0xff3b30, transparent: true, opacity: 0.95, depthTest: false })
+  }
+  const size = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  const c = size / 2
+  const glow = ctx.createRadialGradient(c, c, 24, c, c, 60)
+  glow.addColorStop(0, 'rgba(255, 59, 48, 0.55)')
+  glow.addColorStop(1, 'rgba(255, 59, 48, 0)')
+  ctx.fillStyle = glow
+  ctx.beginPath()
+  ctx.arc(c, c, 60, 0, Math.PI * 2)
+  ctx.fill()
+
+  ctx.fillStyle = '#e83428'
+  ctx.strokeStyle = '#ffffff'
+  ctx.lineWidth = 6
+  ctx.beginPath()
+  ctx.arc(c, c, 38, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.stroke()
+
+  ctx.fillStyle = '#ffffff'
+  ctx.font = '900 54px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText('!', c, c + 3)
+
+  const texture = new CanvasTexture(canvas)
+  texture.colorSpace = SRGBColorSpace
+  return new SpriteMaterial({ map: texture, transparent: true, depthWrite: false })
+}
+
+type ModelClip = string | number
+
+type GaitAsset = {
+  kind: 'gallop' | 'shamble'
+  /** Gait phase advance in radians per second. */
+  rate: number
+  /** Vertical body bob amplitude in metres. */
+  bob: number
+}
+
+type ThreatModelAsset = {
+  /** Path relative to the page base, matching the land vehicle model lookup. */
+  url: string
+  /** Y rotation needed so the imported model faces -Z like the procedural builds. */
+  rotationY: number
+  /** Height in metres after scaling; omitted keeps the file's native scale. */
+  height?: number
+  /** Loop played while moving; `null` keeps the mesh still. */
+  moveClip: ModelClip | null
+  /** Loop played while attacking; falls back to the move clip when omitted. */
+  attackClip?: ModelClip | null
+  /** Clip whose pose grounds and centres the model; omitted uses the bind pose. */
+  poseClip?: ModelClip
+  /** Ground speed (m/s) that matches the natural stride of the move clip. */
+  strideSpeed: number
+  /** Fixed playback rate instead of following ground speed. */
+  fixedRate?: number
+  /** Playback rate for the attack loop while the creature is stationary. */
+  attackRate?: number
+  /** Procedural motion for models that have no walk cycle in the file. */
+  gait?: GaitAsset
+}
+
+type BonePose = {
+  bone: Object3D
+  rest: Quaternion
+  /** Sideways axis of the creature, expressed in the bone's parent frame. */
+  axis: Vector3
+}
+
+type GaitLeg = {
+  thigh: BonePose
+  shin: BonePose
+  foot: BonePose
+  offset: number
+}
+
+type ModelPose = {
+  mixer: AnimationMixer
+  move: AnimationAction | null
+  attack: AnimationAction | null
+  attacking: boolean
+  strideSpeed: number
+  fixedRate: number | null
+  attackRate: number
+  gait: GaitAsset | null
+  legs: GaitLeg[]
+  blend: number
+}
+
+type ThreatModelTemplate = {
+  scene: Group
+  asset: ThreatModelAsset
+  moveClip: AnimationClip | null
+  attackClip: AnimationClip | null
+}
+
+const threatModelAssets: Partial<Record<ForestThreatKind, ThreatModelAsset>> = {
+  wolf: {
+    url: 'models/forest-threats/wolf.glb',
+    // The Sketchfab wolf faces +Z; threats are simulated facing -Z at heading 0.
+    rotationY: Math.PI,
+    moveClip: 0,
+    strideSpeed: 2.5,
+  },
+  bear: {
+    url: 'models/forest-threats/bear.glb',
+    rotationY: Math.PI,
+    height: 2.05,
+    // The bear file only ships a facial idle, so its legs are driven from the skeleton.
+    moveClip: 0,
+    strideSpeed: 0,
+    fixedRate: 1,
+    gait: { kind: 'gallop', rate: 12.5, bob: 0.07 },
+  },
+  tiger: {
+    url: 'models/forest-threats/tiger.glb',
+    // The tiger faces -X; -90 degrees turns it onto the -Z forward axis.
+    rotationY: -Math.PI / 2,
+    moveClip: 'Run',
+    attackClip: 'Walk',
+    poseClip: 'Run',
+    strideSpeed: 8.5,
+    attackRate: 0.85,
+  },
+  zombie: {
+    url: 'models/forest-threats/zombie.glb',
+    rotationY: Math.PI,
+    height: 1.9,
+    moveClip: null,
+    strideSpeed: 0,
+    gait: { kind: 'shamble', rate: 6.5, bob: 0.035 },
+  },
+}
+
+const gaitSpin = new Quaternion()
+
+// The bear rig's four legs in bounding-gallop phase order (front pair then hind pair).
+// GLTFLoader strips dots from node names, hence `front_thighL` rather than `front_thigh.L`.
+const gallopLegs = [
+  { names: ['front_thighL', 'front_shinL', 'front_footL'], offset: 0 },
+  { names: ['front_thighR', 'front_shinR', 'front_footR'], offset: 0.6 },
+  { names: ['thighL', 'shinL', 'footL'], offset: Math.PI - 0.25 },
+  { names: ['thighR', 'shinR', 'footR'], offset: Math.PI + 0.35 },
+]
+
+function findBone(root: Object3D, prefix: string) {
+  let found: Object3D | null = null
+  root.traverse((node) => {
+    if (!found && node.name.startsWith(prefix)) found = node
+  })
+  return found
+}
+
+function bindBone(bone: Object3D, rootInverse: Quaternion): BonePose {
+  const parentQuat = (bone.parent ?? bone).getWorldQuaternion(new Quaternion()).premultiply(rootInverse)
+  return {
+    bone,
+    rest: bone.quaternion.clone(),
+    axis: new Vector3(1, 0, 0).applyQuaternion(parentQuat.invert()),
+  }
+}
+
+/** Locates the leg bones of a rigged quadruped so a gallop can be posed procedurally. */
+function bindGallop(root: Object3D): GaitLeg[] {
+  root.updateMatrixWorld(true)
+  const rootInverse = root.getWorldQuaternion(new Quaternion()).invert()
+  const legs: GaitLeg[] = []
+  for (const leg of gallopLegs) {
+    const [thigh, shin, foot] = leg.names.map((prefix) => findBone(root, prefix))
+    if (!thigh || !shin || !foot) return []
+    legs.push({
+      thigh: bindBone(thigh, rootInverse),
+      shin: bindBone(shin, rootInverse),
+      foot: bindBone(foot, rootInverse),
+      offset: leg.offset,
+    })
+  }
+  return legs
+}
+
+function driveGallop(legs: GaitLeg[], beat: number, amount: number) {
+  for (const leg of legs) {
+    const phase = beat + leg.offset
+    const swing = Math.sin(phase)
+    // Fold the knee through the recovery swing and extend it for the push-off.
+    const tuck = Math.max(0, Math.cos(phase))
+    leg.thigh.bone.quaternion
+      .copy(leg.thigh.rest)
+      .premultiply(gaitSpin.setFromAxisAngle(leg.thigh.axis, swing * 0.62 * amount))
+    leg.shin.bone.quaternion
+      .copy(leg.shin.rest)
+      .premultiply(gaitSpin.setFromAxisAngle(leg.shin.axis, -tuck * 1.0 * amount))
+    leg.foot.bone.quaternion
+      .copy(leg.foot.rest)
+      .premultiply(gaitSpin.setFromAxisAngle(leg.foot.axis, (tuck * 0.6 - swing * 0.25) * amount))
+  }
+}
+
+const IDENTITY_QUATERNION = new Quaternion()
+const zombieArm = new Quaternion()
+const zombieReach = new Vector3(0.3, -0.86, -0.42).normalize()
+const zombieLeftArm = new Quaternion().setFromUnitVectors(new Vector3(-1, 0, 0), new Vector3(-zombieReach.x, zombieReach.y, zombieReach.z))
+const zombieRightArm = new Quaternion().setFromUnitVectors(new Vector3(1, 0, 0), zombieReach)
+
+/**
+ * The zombie GLB is an unrigged T-pose scan. Its arms are rotated forward around
+ * the shoulder joints once at load time so it reaches like a proper walker.
+ */
+function reachZombieArms(root: Object3D) {
+  const shoulderX = 19
+  const shoulderY = 3.5
+  const shoulderZ = 141
+  const blendEnd = 33
+  const points = new Vector3()
+  const vertex = new Vector3()
+  root.traverse((node) => {
+    if (!(node instanceof Mesh)) return
+    const position = node.geometry.getAttribute('position')
+    const normal = node.geometry.getAttribute('normal')
+    const tangent = node.geometry.getAttribute('tangent')
+    let changed = false
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i)
+      const ax = Math.abs(x)
+      if (ax <= shoulderX) continue
+      const t = Math.min(1, (ax - shoulderX) / (blendEnd - shoulderX))
+      const weight = t * t * (3 - 2 * t)
+      const side = x < 0 ? -1 : 1
+      zombieArm.slerpQuaternions(IDENTITY_QUATERNION, side < 0 ? zombieLeftArm : zombieRightArm, weight)
+      const pivotX = side * shoulderX
+      points.set(x - pivotX, position.getY(i) - shoulderY, position.getZ(i) - shoulderZ)
+      points.applyQuaternion(zombieArm)
+      position.setXYZ(i, points.x + pivotX, points.y + shoulderY, points.z + shoulderZ)
+      if (normal) {
+        vertex.set(normal.getX(i), normal.getY(i), normal.getZ(i)).applyQuaternion(zombieArm)
+        normal.setXYZ(i, vertex.x, vertex.y, vertex.z)
+      }
+      if (tangent) {
+        vertex.set(tangent.getX(i), tangent.getY(i), tangent.getZ(i)).applyQuaternion(zombieArm)
+        tangent.setXYZ(i, vertex.x, vertex.y, vertex.z, tangent.getW(i))
+      }
+      changed = true
+    }
+    if (!changed) return
+    position.needsUpdate = true
+    if (normal) normal.needsUpdate = true
+    if (tangent) tangent.needsUpdate = true
+    node.geometry.computeBoundingBox()
+    node.geometry.computeBoundingSphere()
+  })
 }
 
 function part(
@@ -288,6 +572,126 @@ export function makeForestThreatView() {
     impacts.push({ mesh, life: 0, max: 0.24 })
   }
   let nextImpact = 0
+  const templates = new Map<ForestThreatKind, ThreatModelTemplate>()
+  const loading = new Map<ForestThreatKind, Promise<void>>()
+  const ringMaterial = new MeshBasicMaterial({
+    color: 0xff3b30,
+    transparent: true,
+    opacity: 0.78,
+    side: DoubleSide,
+    depthWrite: false,
+  })
+  const alertMaterial = makeAlertMaterial()
+
+  const resolveClip = (animations: readonly AnimationClip[], selector: ModelClip | null | undefined) => {
+    if (selector === null || selector === undefined) return null
+    return typeof selector === 'number'
+      ? (animations[selector] ?? null)
+      : (animations.find((animation) => animation.name === selector) ?? null)
+  }
+
+  const attachModel = (entry: Entry, template: ThreatModelTemplate) => {
+    const instance = cloneSkinned(template.scene)
+    entry.visual.clear()
+    entry.visual.add(instance)
+    entry.legs = []
+    entry.arms = []
+    entry.model = true
+    entry.pose = null
+    const mixer = new AnimationMixer(instance)
+    let move: AnimationAction | null = null
+    if (template.moveClip) {
+      const action = mixer.clipAction(template.moveClip)
+      if (action) {
+        action.play()
+        // Stagger packs through the cycle so a wave does not move in lockstep.
+        action.time = (entry.jitter * 5.17) % template.moveClip.duration
+        move = action
+      }
+    }
+    const attack = template.attackClip ? mixer.clipAction(template.attackClip) : null
+    const { asset } = template
+    entry.pose = {
+      mixer,
+      move,
+      attack,
+      attacking: false,
+      strideSpeed: asset.strideSpeed,
+      fixedRate: asset.fixedRate ?? null,
+      attackRate: asset.attackRate ?? 0.3,
+      gait: asset.gait ?? null,
+      legs: asset.gait?.kind === 'gallop' ? bindGallop(instance) : [],
+      blend: 0,
+    }
+  }
+
+  const requestModel = (kind: ForestThreatKind) => {
+    if (loading.has(kind) || templates.has(kind)) return
+    const asset = threatModelAssets[kind]
+    if (!asset || typeof document === 'undefined') return
+    const request = new GLTFLoader()
+      .loadAsync(new URL(asset.url, document.baseURI).href)
+      .then((gltf) => {
+        const model = gltf.scene
+        if (kind === 'zombie') reachZombieArms(model)
+        model.updateMatrixWorld(true)
+        const bounds = new Box3()
+        const poseClip = resolveClip(gltf.animations, asset.poseClip)
+        if (poseClip) {
+          // Lying or crouched bind poses need the travel clip to measure the real footprint.
+          const mixer = new AnimationMixer(model)
+          const action = mixer.clipAction(poseClip)
+          action?.play()
+          for (let i = 0; i < 8; i++) {
+            mixer.setTime((poseClip.duration * i) / 8)
+            model.updateMatrixWorld(true)
+            bounds.union(new Box3().setFromObject(model, true))
+          }
+          mixer.stopAllAction()
+          mixer.uncacheRoot(model)
+          model.updateMatrixWorld(true)
+        } else {
+          bounds.setFromObject(model)
+        }
+        const size = bounds.getSize(new Vector3())
+        if (!Number.isFinite(size.y) || size.y < 0.01) {
+          throw new Error(`Invalid GLB bounds: ${asset.url}`)
+        }
+        const center = bounds.getCenter(new Vector3())
+        // Ground and centre the model before turning it onto the simulation's -Z forward axis.
+        model.position.set(-center.x, -bounds.min.y, -center.z)
+        model.traverse((node) => {
+          if (node instanceof Mesh) {
+            node.castShadow = true
+            node.receiveShadow = true
+            // Skinned bounds are computed in bind pose and can cull a moving animal.
+            node.frustumCulled = false
+          }
+        })
+        const holder = new Group()
+        if (asset.height) holder.scale.setScalar(asset.height / size.y)
+        holder.add(model)
+        const orientation = new Group()
+        orientation.rotation.y = asset.rotationY
+        orientation.add(holder)
+        const scene = new Group()
+        scene.add(orientation)
+        const template: ThreatModelTemplate = {
+          scene,
+          asset,
+          moveClip: resolveClip(gltf.animations, asset.moveClip),
+          attackClip: resolveClip(gltf.animations, asset.attackClip),
+        }
+        templates.set(kind, template)
+        for (const entry of entries.values()) {
+          if (entry.kind === kind && !entry.model) attachModel(entry, template)
+        }
+      })
+      .catch((error: unknown) => {
+        console.error(`Unable to load forest threat model: ${asset.url}`, error)
+      })
+    loading.set(kind, request)
+  }
 
   const update = (threats: readonly ForestThreat[], time: number, dt: number) => {
     for (const impact of impacts) {
@@ -307,26 +711,100 @@ export function makeForestThreatView() {
       seen.add(threat.id)
       let entry = entries.get(threat.id)
       if (!entry) {
+        const spec = forestThreatSpecs[threat.kind]
         const built = build(threat.kind)
         const seed = (threat.id * 2654435761) >>> 0
         const jitter = 0.92 + ((seed % 1000) / 1000) * 0.16
         built.group.scale.setScalar(jitter)
-        entry = built
+        // The wrapper is positioned and turned by the simulation; the inner visual
+        // holds either the procedural placeholder or the imported GLB model.
+        const root = new Group()
+        root.add(built.group)
+        const ring = new Mesh(unitRing, ringMaterial)
+        ring.rotation.x = -Math.PI / 2
+        ring.position.y = 0.08
+        ring.scale.setScalar(spec.radius * 1.15)
+        root.add(ring)
+        const badge = new Sprite(alertMaterial)
+        const badgeSize = threat.kind === 'giant' ? 1.35 : 0.85
+        badge.scale.set(badgeSize, badgeSize, 1)
+        badge.position.y = spec.height + 0.85
+        root.add(badge)
+        entry = {
+          kind: threat.kind,
+          group: root,
+          visual: built.group,
+          ring,
+          badge,
+          radius: spec.radius,
+          height: spec.height,
+          legs: built.legs,
+          arms: built.arms,
+          rate: built.rate,
+          amplitude: built.amplitude,
+          jitter,
+          model: false,
+          pose: null,
+        }
         entries.set(threat.id, entry)
-        group.add(entry.group)
+        group.add(root)
+        const template = templates.get(threat.kind)
+        if (template) attachModel(entry, template)
+        else if (threatModelAssets[threat.kind]) requestModel(threat.kind)
       }
       const moving = threat.state !== 'attack'
       const stride = threat.phase * entry.rate
-      const amp = moving ? entry.amplitude : entry.amplitude * 0.15
-      entry.legs.forEach((leg, index) => {
-        const offset = swing[index % 4] * Math.PI * 0.5
-        leg.rotation.x = Math.sin(stride + offset) * amp
-      })
-      entry.arms.forEach((arm, index) => {
-        const base = threat.kind === 'zombie' ? -1.28 : 0
-        arm.rotation.x = base + (moving ? Math.sin(stride * 0.5 + index * Math.PI) * 0.14 : Math.sin(time * 5) * 0.08)
-      })
-      const bounce = moving ? Math.abs(Math.sin(stride)) * (threat.kind === 'giant' ? 0.12 : 0.05) : 0
+      let bounce = 0
+      if (entry.pose) {
+        const pose = entry.pose
+        const wantAttack = !moving && pose.attack !== null
+        if (pose.attack && wantAttack !== pose.attacking) {
+          // Prowl/run creatures crossfade between their travel loop and attack loop.
+          const next = wantAttack ? pose.attack : pose.move
+          const prev = wantAttack ? pose.move : pose.attack
+          pose.attacking = wantAttack
+          if (next) next.reset().setEffectiveWeight(1).fadeIn(0.18).play()
+          if (prev) prev.fadeOut(0.18)
+        }
+        const active = pose.attacking ? pose.attack : pose.move
+        if (active) {
+          if (pose.attacking) active.timeScale = pose.attackRate
+          else if (pose.fixedRate !== null) active.timeScale = pose.fixedRate
+          else {
+            active.timeScale = moving
+              ? Math.max(0.5, Math.min(6, (threat.speed || pose.strideSpeed) / pose.strideSpeed))
+              : 0.3
+          }
+        }
+        pose.mixer.update(Math.min(dt, 0.1))
+        if (pose.gait) {
+          pose.blend += ((moving ? 1 : 0.12) - pose.blend) * Math.min(1, dt * 9)
+          const beat = threat.phase * pose.gait.rate
+          if (pose.gait.kind === 'gallop') {
+            driveGallop(pose.legs, beat, pose.blend)
+            entry.visual.rotation.x = Math.sin(beat + 0.6) * 0.03 * pose.blend
+          } else {
+            entry.visual.rotation.z = Math.sin(beat) * 0.07 * pose.blend
+            entry.visual.rotation.x = -0.05 * pose.blend
+          }
+          bounce = Math.abs(Math.sin(beat)) * pose.gait.bob * pose.blend
+        }
+      } else {
+        const amp = moving ? entry.amplitude : entry.amplitude * 0.15
+        entry.legs.forEach((leg, index) => {
+          const offset = swing[index % 4] * Math.PI * 0.5
+          leg.rotation.x = Math.sin(stride + offset) * amp
+        })
+        entry.arms.forEach((arm, index) => {
+          const base = threat.kind === 'zombie' ? -1.28 : 0
+          arm.rotation.x = base + (moving ? Math.sin(stride * 0.5 + index * Math.PI) * 0.14 : Math.sin(time * 5) * 0.08)
+        })
+        if (moving) bounce = Math.abs(Math.sin(stride)) * (threat.kind === 'giant' ? 0.12 : 0.05)
+      }
+      const pulse = 1 + Math.sin(time * 5.2 + threat.phase) * 0.08
+      entry.ring.position.y = 0.08 - bounce
+      entry.ring.scale.setScalar(entry.radius * 1.15 * pulse)
+      entry.badge.position.y = entry.height + 0.85 + Math.sin(time * 4.4 + threat.phase) * 0.08 - bounce
       entry.group.position.set(threat.x, threat.y + bounce, threat.z)
       entry.group.rotation.y = -threat.heading
       entry.group.rotation.x = threat.state === 'attack' ? Math.sin(threat.phase * 7) * 0.07 : 0

@@ -1,6 +1,5 @@
 import { pickTarget, type AimEntity } from './rescue/autofire'
 import {
-  ACESFilmicToneMapping,
   BufferGeometry,
   Mesh,
   PCFSoftShadowMap,
@@ -39,7 +38,10 @@ import { renderQuality, renderSize } from './render/quality.ts'
 import { Tracers } from './render/tracers.ts'
 import { TorpedoView } from './render/torpedoes.ts'
 import { DamageSmoke } from './render/damage-smoke.ts'
+import { MudSpray } from './render/mud-spray.ts'
 import { ForestHud } from './forest/hud.ts'
+import { recordMissionStat } from './landing/stats.ts'
+import landingBgUrl from './landing/background.png'
 import { makeForest } from './render/forest.ts'
 import { makeForestThreatView } from './render/forest-threats.ts'
 import { makeLandVehicle } from './render/land-vehicle.ts'
@@ -54,7 +56,7 @@ import {
   forestThreatSpecs,
 } from './simulation/forest-threats.ts'
 import { Torpedoes } from './simulation/torpedoes.ts'
-import { groundHeight, surfaceDrag, surfaceGrip } from './simulation/terrain.ts'
+import { groundHeight, surfaceDrag, surfaceGrip, trailCenterX } from './simulation/terrain.ts'
 import { loadMaps, placeHelicopterLights, placeLights, worldUniforms } from './render/world.ts'
 import { Chase } from './simulation/camera.ts'
 import {
@@ -76,6 +78,7 @@ import {
   Gun,
   stepCasings,
   stepTracers,
+  type GunCarrier,
   type SpentCasing,
   type Tracer,
   type TracerTarget,
@@ -86,6 +89,8 @@ import { Weather } from './simulation/weather.ts'
 import type { BoatModelId, HelicopterModelId } from './simulation/models.ts'
 
 declare function loadingProgress(percent: number): void
+const landingBackdrop = document.getElementById('landing-backdrop') as HTMLImageElement | null
+if (landingBackdrop) landingBackdrop.src = landingBgUrl
 const loading = document.getElementById('loading')!
 const meter = document.getElementById('progress')!
 meter.dataset.started = 'true'
@@ -128,7 +133,7 @@ async function launch() {
   const depth = new Depth(world, hdr, compact)
   const options = new URLSearchParams(location.search)
   const environment = initialEnvironment(options)
-  const forest = environment === 'forest' ? makeForest(0x51f0e57, compact) : null
+  const forest = environment === 'forest' ? makeForest(0x51f0e57, compact, renderer) : null
   let landVehicle = environment === 'forest' ? new LandVehicle(initialLandVehicle(options)) : null
   let landView = landVehicle ? makeLandVehicle(landVehicle.model) : null
   // The ground the vehicle, bullets, casings and camera all share: relief, tyre
@@ -151,8 +156,6 @@ async function launch() {
   if (forest) {
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = PCFSoftShadowMap
-    renderer.toneMapping = ACESFilmicToneMapping
-    renderer.toneMappingExposure = 1.05
   }
   const prepareLandView = (view: ReturnType<typeof makeLandVehicle>) => {
     view.group.traverse((node) => {
@@ -207,8 +210,33 @@ async function launch() {
   const torpedoes = new Torpedoes()
   const torpedoView = new TorpedoView()
   const damageSmoke = new DamageSmoke()
+  const mudSpray = forest ? new MudSpray() : null
   const spentCasings = new Casings()
-  const forestHud = forest ? new ForestHud({ restart: () => restartForest() }) : null
+  const forestHud = forest
+    ? new ForestHud({
+        restart: () => restartForest(),
+        pause: () => controls.togglePause(),
+        camera: () => {
+          controls.resetCamera()
+          notify('Kamera dipusatkan ke belakang kendaraan', 1800)
+          canvas.focus({ preventScroll: true })
+        },
+        siren: (on) => {
+          sound.setSiren(on)
+          notify(on ? 'Sirene penyelamatan aktif' : 'Sirene dimatikan', 2200)
+        },
+        repair: () => {
+          if (!landVehicle) return
+          landVehicle.damage = 0
+          fuel = 1
+          fuelLowNotified = false
+          fuelEmptyNotified = false
+          forestCriticalNotified = false
+          notify('Perbaikan selesai · integritas & bahan bakar 100%', 2600)
+          canvas.focus({ preventScroll: true })
+        },
+      })
+    : null
   const hud = forest
     ? null
     : new Hud({
@@ -217,11 +245,36 @@ async function launch() {
           canvas.focus({ preventScroll: true })
         },
         restart: () => restartGame(),
+        pause: () => controls.togglePause(),
+        camera: () => {
+          controls.resetCamera()
+          canvas.focus({ preventScroll: true })
+        },
+        siren: (on) => {
+          sound.setSiren(on)
+          notify(on ? 'Sirene penyelamatan aktif' : 'Sirene dimatikan', 2200)
+        },
+        repair: () => {
+          vessel.damage = 0
+          heli.damage = 0
+          fuel = 1
+          fuelLowNotified = false
+          fuelEmptyNotified = false
+          hud!.say(
+            'good',
+            'Perbaikan selesai',
+            'Lambung kendaraan dipulihkan dan bahan bakar diisi penuh (100%).',
+            3600,
+          )
+          canvas.focus({ preventScroll: true })
+        },
       })
   const scene = new Scene()
   if (forest) {
     scene.add(forest.group, ...(landView ? [landView.group] : []))
+    if (forest.environment) scene.environment = forest.environment
     if (forestThreatView) scene.add(forestThreatView.group)
+    if (mudSpray) scene.add(mudSpray.object)
     scene.add(effects.group, spentCasings.group, damageSmoke.group)
   } else {
     scene.add(
@@ -243,9 +296,11 @@ async function launch() {
     if (forest) {
       scene.background = forest.background
       scene.fog = forest.fog
+      if (forest.environment) scene.environment = forest.environment
       world.uClear.value = 1
       world.uRain.value = 0
       world.uStorm.value = 0
+      world.uExposure.value = forestWeather?.current.exposure ?? 1.08
       storm.setActivity(0, 0)
       return
     }
@@ -295,8 +350,26 @@ async function launch() {
   let gun: Gun | null = null
   let fireHeld = false
   const autoMuzzle = new Vector3()
+  const autoAim = new Vector3()
   let forestGun: Gun | null = null
   let forestGunHeld = false
+  let forestGunReloading = false
+  // The land vehicle's turret swings the muzzle, ejection port and bore with its
+  // simulation azimuth; the gun only supplies its weapon spec.
+  const forestGunMount: GunCarrier = {
+    get attitude() {
+      return landVehicle!.attitude
+    },
+    get velocity() {
+      return landVehicle!.velocity
+    },
+    local(out, x, y, z) {
+      return landVehicle!.turretLocal(out, x, y, z)
+    },
+  }
+  // A turret only fires an automatic burst once its bore has caught up with the
+  // lead solution, so rear and flank targets are not hit by off-axis rounds.
+  const TURRET_ALIGNMENT = 0.035
   let forestTime = 0
   let forestKills = 0
   let forestSummaryShown = false
@@ -311,6 +384,7 @@ async function launch() {
   function resetForestGun() {
     forestGun = landVehicle?.gun ? new Gun(landVehicle.gun) : null
     forestGunHeld = false
+    forestGunReloading = false
   }
   function swap(next: CraftKind) {
     if (next === craft) return
@@ -427,6 +501,7 @@ async function launch() {
     void landView.modelReady.then(() => {
       if (landView) prepareLandView(landView)
     })
+    mudSpray?.clear()
     resetForestGun()
   }
 
@@ -448,6 +523,9 @@ async function launch() {
   let eelView!: ReturnType<typeof makeEels>
   let missionTime = 0
   let kills = 0
+  let fuel = 1
+  let fuelLowNotified = false
+  let fuelEmptyNotified = false
   let summaryShown = false
   // After the mission the craft flies itself home. Touching the controls hands
   // them back to the player for a few seconds before the autopilot resumes.
@@ -498,6 +576,10 @@ async function launch() {
     startMission()
     missionTime = 0
     kills = 0
+    fuel = 1
+    fuelLowNotified = false
+    fuelEmptyNotified = false
+    sound.setSiren(false)
     summaryShown = false
     manualHold = 0
     winchRaised = false
@@ -542,6 +624,10 @@ async function launch() {
     forestThreatView.clear()
     forestTime = 0
     forestKills = 0
+    fuel = 1
+    fuelLowNotified = false
+    fuelEmptyNotified = false
+    sound.setSiren(false)
     forestSummaryShown = false
     forestCriticalNotified = false
     blockedHint = -99
@@ -550,14 +636,27 @@ async function launch() {
     casings.splice(0, casings.length)
     effects.update(tracers, 0)
     spentCasings.update(casings)
+    mudSpray?.clear()
     resetForestGun()
     camera.restart()
     forestHud?.update({
       remaining: forestMissionSeconds,
+      totalSeconds: forestMissionSeconds,
       vehicle: replacement.spec.name,
       integrity: 0,
+      fuel,
+      speed: 0,
+      maxSpeed: replacement.spec.maxSpeed,
+      x: replacement.position.x,
+      z: replacement.position.z,
+      heading: replacement.heading,
+      paused: controls.paused,
+      threatPoints: [],
       threats: 0,
       kills: 0,
+      ammo: forestGun
+        ? { rounds: forestGun.rounds, magazine: forestGun.magazine, reloading: forestGun.reloadRemaining }
+        : undefined,
     })
     controls.requireStart()
     notify('Eksplorasi hutan siap · tekan Mulai untuk memulai', 3000)
@@ -568,6 +667,7 @@ async function launch() {
 
   const targetList: TracerTarget[] = []
   const threatList: AimEntity[] = []
+  const minimapThreats: { x: number; z: number }[] = []
   function gatherTargets() {
     targetList.length = 0
     targetList.push(...sharks.targets, ...pterosaurs.targets, ...spinosauruses.targets, ...eels.targets)
@@ -583,9 +683,34 @@ async function launch() {
     )
     return threatList
   }
+  function gatherMinimapThreats() {
+    minimapThreats.length = 0
+    for (const s of sharks.sharks) {
+      if (s.state !== 'dead' && s.state !== 'gone') minimapThreats.push(s)
+    }
+    for (const p of pterosaurs.pterosaurs) {
+      if (p.state !== 'falling' && p.state !== 'gone') minimapThreats.push(p)
+    }
+    for (const sp of spinosauruses.spinosauruses) {
+      if (sp.state !== 'dead' && sp.state !== 'gone') minimapThreats.push(sp)
+    }
+    for (const e of eels.eels) {
+      if (e.state !== 'dead' && e.state !== 'gone') minimapThreats.push(e)
+    }
+    return minimapThreats
+  }
 
   function showSeaSummary(stats: MissionSummary) {
     if (!hud) return
+    recordMissionStat({
+      mode: 'sea',
+      outcome: stats.saved > 0 ? 'success' : 'failed',
+      durationSec: stats.seconds,
+      saved: stats.saved,
+      kills: stats.kills,
+      vehicle: active.spec.name,
+    })
+    window.dispatchEvent(new Event('landing-stats-updated'))
     hud.showSummary(stats)
   }
 
@@ -603,21 +728,45 @@ async function launch() {
           }
           if (dt > 0) forestWeather.update(dt)
           forest?.setWeather(forestWeather.current)
-          renderer.toneMappingExposure = forestWeather.current.exposure
+          world.uExposure.value = forestWeather.current.exposure
           // Dim, foggy and snowy weather switch the headlamps on to cut through it.
           landView.setHeadlights((1.6 - forestWeather.current.sun) / 1.3)
         }
         forestHud?.update({
           remaining: Math.max(0, forestMissionSeconds - forestTime),
+          totalSeconds: forestMissionSeconds,
           vehicle: landVehicle.spec.name,
           integrity: landVehicle.damage,
+          fuel,
+          speed: landVehicle.speed,
+          maxSpeed: landVehicle.spec.maxSpeed,
+          x: landVehicle.position.x,
+          z: landVehicle.position.z,
+          heading: landVehicle.heading,
+          paused: controls.paused,
+          threatPoints: forestThreats?.list ?? [],
           threats: forestThreats?.count ?? 0,
           kills: forestKills,
+          ammo: forestGun
+            ? { rounds: forestGun.rounds, magazine: forestGun.magazine, reloading: forestGun.reloadRemaining }
+            : undefined,
         })
         if (dt > 0) {
           time += dt
           world.uTime.value = time
-          landVehicle.step(dt, controls.sample(), forestGround)
+          const forestLoad = 0.08 + 0.92 * Math.abs(landVehicle.throttle)
+          fuel = Math.max(0, fuel - 0.0018 * forestLoad * dt)
+          if (fuel <= 0.25 && !fuelLowNotified) {
+            fuelLowNotified = true
+            notify('Bahan bakar menipis · tekan Perbaikan untuk isi ulang', 3400)
+          }
+          if (fuel === 0 && !fuelEmptyNotified) {
+            fuelEmptyNotified = true
+            notify('Bahan bakar habis · daya dorong dibatasi, tekan Perbaikan', 4000)
+          }
+          let forestInput = controls.sample()
+          if (fuel === 0) forestInput = { ...forestInput, thrust: forestInput.thrust * 0.35 }
+          landVehicle.step(dt, forestInput, forestGround)
           let limited = false
           if (Math.abs(landVehicle.position.x) > forestBounds.x) {
             landVehicle.position.x = Math.sign(landVehicle.position.x) * forestBounds.x
@@ -628,7 +777,7 @@ async function launch() {
             limited = true
           }
           // The collapsed highway bridge is a real boundary, not just scenery.
-          if (Math.abs(landVehicle.position.x) < 9 && Math.abs(landVehicle.position.z) > 1925) {
+          if (Math.abs(landVehicle.position.x - trailCenterX(landVehicle.position.z)) < 9 && Math.abs(landVehicle.position.z) > 1925) {
             landVehicle.position.z = Math.sign(landVehicle.position.z) * 1925
             landVehicle.speed = 0
             limited = true
@@ -661,10 +810,20 @@ async function launch() {
             if (landVehicle.damage >= 1 || forestTime >= forestMissionSeconds) {
               forestSummaryShown = true
               const survived = landVehicle.damage < 1 && forestTime >= forestMissionSeconds
+              const seconds = Math.min(forestMissionSeconds, forestTime)
               controls.setSuspended(true)
+              recordMissionStat({
+                mode: 'forest',
+                outcome: survived ? 'success' : 'failed',
+                durationSec: seconds,
+                saved: 0,
+                kills: forestKills,
+                vehicle: landVehicle.spec.name,
+              })
+              window.dispatchEvent(new Event('landing-stats-updated'))
               forestHud?.showSummary({
                 survived,
-                seconds: Math.min(forestMissionSeconds, forestTime),
+                seconds,
                 vehicle: landVehicle.spec.name,
                 integrity: landVehicle.damage,
                 kills: forestKills,
@@ -695,40 +854,75 @@ async function launch() {
               landVehicle.speed *= 0.82
             }
           }
-          let firing = controls.firing && !forestSummaryShown
+          const manualFire = controls.firing && !forestSummaryShown
+          let firing = false
           let aim: ArrayLike<number> | undefined
-          if (forestGun && controls.autoFire && forestThreats && !forestSummaryShown) {
-            landVehicle.local(
-              autoMuzzle,
-              forestGun.spec.muzzle[0],
-              forestGun.spec.muzzle[1],
-              forestGun.spec.muzzle[2],
-            )
-            const pick = pickTarget(
-              {
-                x: autoMuzzle.x,
-                y: autoMuzzle.y,
-                z: autoMuzzle.z,
-                heading: landVehicle.heading,
-                speed: forestGun.spec.speed,
-                range: forestGun.spec.range,
-              },
-              forestThreats.list,
-              targets,
-            )
-            if (pick.fire) {
-              firing = true
-              aim = pick.fire.dir
-            } else if (pick.blocked && time - blockedHint > 12) {
-              blockedHint = time
-              notify('Ancaman di luar sudut tembak · putar haluan ke arah sasaran')
+          let turretEngaged = false
+          if (forestGun && forestThreats && !forestSummaryShown && landVehicle.turret) {
+            if (controls.autoFire) {
+              landVehicle.turretLocal(
+                autoMuzzle,
+                forestGun.spec.muzzle[0],
+                forestGun.spec.muzzle[1],
+                forestGun.spec.muzzle[2],
+              )
+              const pick = pickTarget(
+                {
+                  x: autoMuzzle.x,
+                  y: autoMuzzle.y,
+                  z: autoMuzzle.z,
+                  heading: landVehicle.heading,
+                  speed: forestGun.spec.speed,
+                  range: forestGun.spec.range,
+                  arc: landVehicle.turret.arc,
+                },
+                forestThreats.list,
+                targets,
+              )
+              if (pick.fire) {
+                // Full-circle traverse: the turret slews to flank or rear threats
+                // first and opens fire as soon as the bore is on the lead point.
+                turretEngaged = true
+                const error = landVehicle.traverseTurret(pick.fire.dir, dt)
+                if (Math.abs(error) <= TURRET_ALIGNMENT) {
+                  firing = true
+                  aim = pick.fire.dir
+                }
+              } else {
+                landVehicle.centerTurret(dt)
+                if (pick.blocked && time - blockedHint > 12) {
+                  blockedHint = time
+                  notify('Ancaman di luar jangkauan tembak · dekati sasaran')
+                }
+              }
+            } else {
+              landVehicle.centerTurret(dt)
             }
+            // Manual trigger follows the barrel's current bearing instead of the
+            // hull; while the turret is slewing to an auto target it holds fire.
+            if (!turretEngaged && manualFire) {
+              firing = true
+              const bore = forestGun.spec.direction
+              landVehicle.turretDirection(autoAim, bore[0], bore[1], bore[2])
+              aim = [autoAim.x, autoAim.y, autoAim.z]
+            }
+          } else if (manualFire) {
+            firing = true
           }
           if (forestGun) {
-            const fired = forestGun.update(dt, landVehicle, firing, tracers, casings, aim)
+            const fired = forestGun.update(dt, forestGunMount, firing, tracers, casings, aim)
             if (fired > 0) {
               effects.flashAt(forestGun.muzzle, forestGun.shotDirection, forestGun.spec.flash)
               sound.fire(forestGun.spec.tone, fired, 60 / forestGun.spec.rpm)
+            }
+            if (forestGun.reloading) {
+              if (!forestGunReloading) {
+                forestGunReloading = true
+                notify(`Amunisi habis · memuat ulang ${forestGun.reloadTime} dtk`, 2400)
+              }
+            } else if (forestGunReloading) {
+              forestGunReloading = false
+              if (!forestSummaryShown) notify(`Senjata siap · ${forestGun.magazine} butir`, 1600)
             }
           } else if (firing && !forestGunHeld) {
             notify('Ford F-150 tidak bersenjata · pilih kendaraan tempur di Setelan')
@@ -775,11 +969,18 @@ async function launch() {
           return d < best ? threat : nearest
         }, null)
         landView.update(landVehicle, nearestThreat)
+        mudSpray?.update(landVehicle, dt)
         damageSmoke.update(landVehicle, time, dt)
         effects.update(tracers, dt)
         spentCasings.update(casings)
         camera.update(landVehicle, forestGround, delta)
-        renderer.render(scene, camera.camera)
+        const shaftStrength = forestWeather
+          ? Math.max(0, Math.min(1, (forestWeather.current.sun - 0.85) / 1.8)) *
+            (1 - forestWeather.current.snow * 0.8) *
+            0.44
+          : 0
+        post.setSunShaft(shaftStrength, forest?.sunDir, camera.camera)
+        post.render(scene, camera.camera, dt)
         requestAnimationFrame(tick)
         return
       }
@@ -806,9 +1007,25 @@ async function launch() {
         events.update(time - startTime, active.position)
         if (changed && (hadWave || ocean.sea.rogue.amplitude > 0)) spray.resetSurface()
         if (first || dt > 0) {
-          if (dt > 0) missionTime += dt
+          if (dt > 0) {
+            missionTime += dt
+            const load =
+              craft === 'helicopter'
+                ? 0.32 + 0.68 * Math.abs(heli.throttle)
+                : 0.1 + 0.9 * Math.abs(vessel.throttle)
+            fuel = Math.max(0, fuel - 0.0022 * load * dt)
+            if (fuel <= 0.25 && !fuelLowNotified) {
+              fuelLowNotified = true
+              notify('Bahan bakar menipis · tekan Perbaikan untuk isi ulang', 3400)
+            }
+            if (fuel === 0 && !fuelEmptyNotified) {
+              fuelEmptyNotified = true
+              notify('Bahan bakar habis · daya dorong dibatasi, tekan Perbaikan', 4000)
+            }
+          }
           ocean.sea.update(time, dt)
           let helm = controls.sample()
+          if (fuel === 0 && dt > 0) helm = { ...helm, thrust: helm.thrust * 0.3 }
           if (rescue.complete && !rescue.home) {
             const touched = Math.abs(helm.thrust) + Math.abs(helm.turn) + Math.abs(helm.climb ?? 0) > 0.05
             manualHold = touched ? 4 : Math.max(0, manualHold - dt)
@@ -1110,6 +1327,20 @@ async function launch() {
       camera.update(active, ocean.sea, delta)
       victimView.update(ocean.sea, time)
       baseView?.update(ocean.sea, time)
+      const maxSpeedKmh =
+        craft === 'boat'
+          ? Math.max(95, active.spec.maxSpeed * 3.6)
+          : active.spec.maxSpeed * 3.6
+      const throttle =
+        craft === 'boat'
+          ? vessel.throttle
+          : controls.helm.thrust ||
+            (Math.abs(heli.speed) > 0.5
+              ? Math.max(
+                  -1,
+                  Math.min(1, heli.speed / (heli.speed >= 0 ? heli.spec.cruise : heli.spec.reverse)),
+                )
+              : 0)
       hud!.update(
         rescue,
         active.speed,
@@ -1121,6 +1352,17 @@ async function launch() {
           spinosaurus: spinosauruses.threatCount,
           eels: eels.threatCount,
         },
+        {
+          x: active.position.x,
+          z: active.position.z,
+          heading: active.heading,
+          altitude: craft === 'boat' ? 0 : Math.max(0, heli.altitude),
+          fuel,
+          throttle,
+          maxSpeedKmh,
+          threats: gatherMinimapThreats(),
+        },
+        controls.paused,
       )
       const thunder = storm.update(
         time - startTime,

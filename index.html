@@ -310,7 +310,7 @@
         --sea-bottom: max(18px, calc(env(safe-area-inset-bottom) + 10px));
         position: fixed;
         inset: 0;
-        z-index: 1;
+        z-index: 5;
         pointer-events: none;
         user-select: none;
         -webkit-user-select: none;
@@ -1292,7 +1292,7 @@
         --forest-bottom: max(16px, calc(env(safe-area-inset-bottom) + 10px));
         position: fixed;
         inset: 0;
-        z-index: 1;
+        z-index: 5;
         pointer-events: none;
         user-select: none;
         -webkit-user-select: none;
@@ -2747,6 +2747,7 @@
         display: none;
       }
       #help-panel {
+        z-index: 7;
         position: fixed;
         top: calc(max(12px, calc(env(safe-area-inset-top) + 6px)) + 54px);
         left: max(12px, calc(env(safe-area-inset-left) + 6px));
@@ -2797,6 +2798,7 @@
         cursor: pointer;
       }
       #tip {
+        z-index: 6;
         position: fixed;
         top: calc(max(12px, env(safe-area-inset-top)) + 92px);
         left: 50%;
@@ -2850,6 +2852,7 @@
         }
       }
       #notice {
+        z-index: 6;
         position: fixed;
         left: 50%;
         bottom: max(7vh, env(safe-area-inset-bottom));

@@ -41,7 +41,6 @@ import { DamageSmoke } from './render/damage-smoke.ts'
 import { MudSpray } from './render/mud-spray.ts'
 import { ForestHud } from './forest/hud.ts'
 import { recordMissionStat } from './landing/stats.ts'
-import landingBgUrl from './landing/background.png'
 import { makeForest } from './render/forest.ts'
 import { makeForestThreatView } from './render/forest-threats.ts'
 import { makeLandVehicle } from './render/land-vehicle.ts'
@@ -90,7 +89,8 @@ import type { BoatModelId, HelicopterModelId } from './simulation/models.ts'
 
 declare function loadingProgress(percent: number): void
 const landingBackdrop = document.getElementById('landing-backdrop') as HTMLImageElement | null
-if (landingBackdrop) landingBackdrop.src = landingBgUrl
+const loadingImage = document.querySelector<HTMLImageElement>('#loading img')
+if (landingBackdrop && loadingImage) landingBackdrop.src = loadingImage.src
 const loading = document.getElementById('loading')!
 const meter = document.getElementById('progress')!
 meter.dataset.started = 'true'

@@ -40,6 +40,12 @@ function sourceShell(html: string) {
   const cut = html.indexOf(shellEnd)
   let shell = cut === -1 ? html : html.slice(0, cut)
   shell = shell.replace(/\s*<script type="module" src="\/src\/main\.ts"><\/script>/g, '')
+  // Re-resolve the loading image from its source asset so every build picks
+  // up the current src/landing/background.png instead of re-inlining old bytes.
+  shell = shell.replace(
+    /<img src="data:image\/png;base64,[^"]*" alt="" fetchpriority="high" \/>/,
+    '<img src="/src/landing/background.png" alt="" fetchpriority="high" />',
+  )
   shell = shell.trimEnd()
   if (shell.includes('</body>')) {
     return shell.replace(

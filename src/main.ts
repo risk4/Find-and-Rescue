@@ -114,13 +114,15 @@ function reveal() {
 }
 
 async function launch() {
-  const canvas = document.querySelector('canvas')!
+  const canvas = document.getElementById('game') as HTMLCanvasElement
   const renderer = new WebGLRenderer({
     canvas,
     alpha: false,
     antialias: false,
     powerPreference: 'high-performance',
   })
+  renderer.setClearColor(0x07101b, 1)
+  renderer.domElement.style.display = 'block'
   const compact = matchMedia('(pointer:coarse)').matches
   const quality = renderQuality(compact)
   const hdr =
@@ -153,6 +155,7 @@ async function launch() {
         )
       : null
   const forestThreatView = environment === 'forest' ? makeForestThreatView() : null
+  const landingAmbient = { active: true, clock: 0 }
   if (forest) {
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = PCFSoftShadowMap
@@ -320,6 +323,32 @@ async function launch() {
   }
   window.addEventListener('resize', resize)
   resize()
+  let landingRenderSize = false
+  const landingBackdrop = document.getElementById('landing-backdrop')
+  if (landingBackdrop) landingBackdrop.style.opacity = '0'
+  const forceCanvasSize = () => {
+    const scale = Math.max(1, Math.min(1.5, devicePixelRatio || 1))
+    const width = Math.max(1, Math.round(innerWidth * scale))
+    const height = Math.max(1, Math.round(innerHeight * scale))
+    if (canvas.width !== width || canvas.height !== height) post.resize(width, height)
+    camera.resize(innerWidth / Math.max(1, innerHeight))
+    landingRenderSize = true
+  }
+  forceCanvasSize()
+  window.addEventListener('landing-ambient', (event) => {
+    landingAmbient.active = (event as CustomEvent<boolean>).detail
+    landingAmbient.clock = 0
+    if (landingAmbient.active) {
+      if (landingBackdrop) landingBackdrop.style.opacity = '0'
+      forceCanvasSize()
+    } else {
+      landingRenderSize = false
+      resize()
+    }
+  })
+  window.addEventListener('resize', () => {
+    if (landingAmbient.active) forceCanvasSize()
+  })
   const startTime = 2.3
   let time = startTime
   let last = 0
@@ -662,7 +691,13 @@ async function launch() {
     notify('Eksplorasi hutan siap · tekan Mulai untuk memulai', 3000)
   }
 
-  if (!forest) startMission()
+  if (!forest) {
+    startMission()
+    scene.add(pterosaurView.group, spinosaurusView.group)
+  } else if (forestThreats && forestThreatView) {
+    // Decorative landing wildlife uses the real tiger model/animation, not mission waves.
+    forestThreats.seedAmbient('tiger', -22, 48, 0.55)
+  }
   controls.requireStart()
 
   const targetList: TracerTarget[] = []
@@ -719,8 +754,101 @@ async function launch() {
     const delta = first ? 1 / 60 : Math.max(0, Math.min(0.067, (ms - last) * 0.001))
     last = ms
     if (first || controls.needsDraw) {
-      const dt = controls.paused ? 0 : delta
+      const ambient = controls.landingActive
+      const dt = controls.paused && !ambient ? 0 : delta
+      if (controls.landingActive && !forest && pterosaurs && pterosaurView) {
+        if (!landingRenderSize) forceCanvasSize()
+        landingAmbient.clock += dt
+        time = landingAmbient.clock
+        world.uTime.value = time
+        ocean.sea.update(time, dt)
+        pterosaurs.pterosaurs.forEach((pterosaur, index) => {
+          const phase = time * 0.42 + index * 2.1
+          const radius = 88 + index * 17
+          pterosaur.x = Math.cos(phase) * radius
+          pterosaur.z = Math.sin(phase) * radius - 115
+          pterosaur.y = 34 + Math.sin(phase * 1.7) * 5
+          pterosaur.heading = Math.atan2(-Math.sin(phase), Math.cos(phase))
+          pterosaur.vx = -Math.sin(phase) * radius * 0.42
+          pterosaur.vz = Math.cos(phase) * radius * 0.42
+          pterosaur.vy = Math.cos(phase * 1.7) * 3.5
+          pterosaur.state = 'roam'
+        })
+        pterosaurView.update(time, dt)
+        pterosaurView.group.visible = true
+        pterosaurView.group.renderOrder = 3
+        pterosaurView.group.traverse((node) => {
+          if (node instanceof Mesh) {
+            const materials = Array.isArray(node.material) ? node.material : [node.material]
+            for (const material of materials) material.depthTest = false
+          }
+        })
+        const landingSpino = spinosauruses.spinosauruses[0]
+        if (landingSpino) {
+          const phase = time * 0.14 + 1.1
+          landingSpino.x = Math.cos(phase) * 42
+          landingSpino.z = Math.sin(phase) * 28 + 4
+          landingSpino.heading = Math.atan2(-Math.sin(phase) * 28, Math.cos(phase) * 42)
+          landingSpino.speed = 5
+          landingSpino.state = 'swim'
+          landingSpino.heave = ocean.sea.height(landingSpino.x, landingSpino.z)
+        }
+        spinosaurusView.update(ocean.sea, time, dt)
+        spinosaurusView.group.visible = true
+        spinosaurusView.group.renderOrder = 3
+        spinosaurusView.group.traverse((node) => {
+          if (node instanceof Mesh) {
+            const materials = Array.isArray(node.material) ? node.material : [node.material]
+            for (const material of materials) material.depthTest = false
+          }
+        })
+        camera.camera.position.set(0, 27, 112)
+        camera.camera.lookAt(0, 5, -25)
+        camera.camera.updateProjectionMatrix()
+        camera.camera.updateMatrixWorld(true)
+        camera.camera.matrixWorldInverse.copy(camera.camera.matrixWorld).invert()
+        post.render(scene, camera.camera, dt)
+        requestAnimationFrame(tick)
+        return
+      }
+      if (!forest && !ambient && pterosaurView && spinosaurusView) {
+        pterosaurView.group.visible = false
+        spinosaurusView.group.visible = false
+      }
       if (landVehicle && landView) {
+        if (ambient) {
+          if (!landingRenderSize) forceCanvasSize()
+          landingAmbient.clock += dt
+          time = landingAmbient.clock
+          world.uTime.value = time
+          landVehicle.position.set(0, 0, 0)
+          landVehicle.heading = 0
+          landVehicle.speed = 0
+          if (forestWeather) {
+            forest?.setWeather(forestWeather.current)
+            world.uExposure.value = forestWeather.current.exposure
+          }
+          if (forestThreats && forestThreatView) {
+            const tiger = forestThreats.list.find((threat) => threat.kind === 'tiger')
+            if (tiger) {
+              const walkPhase = time * 0.32
+              tiger.x = -22 + Math.sin(walkPhase) * 18
+              tiger.z = 48 - Math.cos(walkPhase) * 5
+              tiger.y = groundHeight(tiger.x, tiger.z)
+              tiger.heading = Math.cos(walkPhase) >= 0 ? 0.55 : 0.55 + Math.PI
+              tiger.phase = time * 1.25
+              tiger.speed = 6.5
+            }
+            forestThreatView.update(forestThreats.list, time, dt, false)
+          }
+          landView.update(landVehicle, null)
+          camera.camera.position.set(78, 42, 96)
+          camera.camera.lookAt(4, 5, 35)
+          post.setSunShaft(forest ? 0.12 : 0, forest?.sunDir, camera.camera)
+          post.render(scene, camera.camera, dt)
+          requestAnimationFrame(tick)
+          return
+        }
         if (dt > 0 && controls.landVehicle !== landVehicle.model) replaceLandVehicle(controls.landVehicle)
         if (forestWeather) {
           if (controls.forestWeather !== forestWeather.mode) {
@@ -751,7 +879,7 @@ async function launch() {
             ? { rounds: forestGun.rounds, magazine: forestGun.magazine, reloading: forestGun.reloadRemaining }
             : undefined,
         })
-        if (dt > 0) {
+        if (dt > 0 && !ambient) {
           time += dt
           world.uTime.value = time
           const forestLoad = 0.08 + 0.92 * Math.abs(landVehicle.throttle)
@@ -960,7 +1088,11 @@ async function launch() {
         }
         forest?.update(time, dt, landVehicle.position)
         if (forestThreats && forestThreatView) {
-          forestThreatView.update(forestThreats.list, time, dt)
+          forestThreatView.update(forestThreats.list, time, dt, !ambient)
+        }
+        if (ambient && !forest) {
+          requestAnimationFrame(tick)
+          return
         }
         const nearestThreat = forestThreats?.list.reduce<ForestThreat | null>((nearest, threat) => {
           if (!nearest) return threat

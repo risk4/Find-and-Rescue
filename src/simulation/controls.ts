@@ -202,6 +202,7 @@ export class Controls {
   private suspended = false
   private settingsOpen = false
   private startLocked = true
+  private landingAmbient = false
   private drawUntil = 0
   private lastCursor = 0
   private winchPending = false
@@ -379,6 +380,16 @@ export class Controls {
     this.wakeView = wake
     const startScreen = document.getElementById('start-screen')!
     const startButton = document.getElementById('start-button')!
+    const setLandingAmbient = (enabled: boolean) => {
+      this.landingAmbient = enabled && this.startLocked
+      startScreen.classList.toggle('landing-live-scene', this.landingAmbient)
+      window.dispatchEvent(new CustomEvent('landing-ambient', { detail: this.landingAmbient }))
+    }
+    setLandingAmbient(true)
+    window.addEventListener('landing-show-home', () => {
+      setLandingAmbient(true)
+      this.wakeView()
+    })
     const environment = initialEnvironment(new URLSearchParams(location.search))
     this.forestMode = environment === 'forest'
     document.body.classList.toggle('environment-forest', this.forestMode)
@@ -400,6 +411,7 @@ export class Controls {
     })
     startButton.addEventListener('click', () => {
       this.startLocked = false
+      setLandingAmbient(false)
       startScreen.hidden = true
       this.setSuspended(false)
       canvas.focus({ preventScroll: true })
@@ -855,7 +867,11 @@ export class Controls {
     return this.stopped || this.hidden || this.suspended || this.settingsOpen
   }
   get needsDraw() {
-    return !this.paused || performance.now() < this.drawUntil
+    return this.landingAmbient || !this.paused || performance.now() < this.drawUntil
+  }
+
+  get landingActive() {
+    return this.landingAmbient && this.startLocked && !this.hidden
   }
 
   sample() {

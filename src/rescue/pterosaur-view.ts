@@ -1,4 +1,5 @@
 import {
+  AnimationMixer,
   DoubleSide,
   Group,
   Mesh,
@@ -6,6 +7,8 @@ import {
   SphereGeometry,
   type BufferGeometry,
 } from 'three'
+import { loadOceanThreatModel, scaleOceanThreatModel } from './ocean-threat-models.ts'
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
 import { Yard, type Finish } from '../boat/yard.ts'
 import { finishMaterial } from '../helicopter/helicopter.ts'
 import type { World } from '../render/world.ts'
@@ -218,6 +221,10 @@ type Burst = {
 
 type View = {
   group: Group
+  procedural: Group
+  imported: Group | null
+  mixer: AnimationMixer | null
+  action: import('three').AnimationAction | null
   rightWing: Mesh
   leftWing: Mesh
   id: number
@@ -260,6 +267,10 @@ export function makePterosaurs(world: World, pterosaurs: Pterosaurs) {
     group.add(pterosaurGroup)
     return {
       group: pterosaurGroup,
+      procedural: pterosaurGroup,
+      imported: null,
+      mixer: null,
+      action: null,
       rightWing,
       leftWing,
       id: pterosaur.id,
@@ -270,11 +281,32 @@ export function makePterosaurs(world: World, pterosaurs: Pterosaurs) {
     }
   }
   const views: View[] = pterosaurs.pterosaurs.map(makeView)
+  const modelReady = loadOceanThreatModel('pterosaurus').then((model) => {
+    if (!model) return
+    const targetLength = 21
+    scaleOceanThreatModel(model, targetLength)
+    model.root.rotation.y = Math.PI / 2
+    model.root.scale.y = targetLength / model.size.x
+    for (const view of views) {
+      const imported = cloneSkinned(model.root) as Group
+      const mixer = model.clips.length ? new AnimationMixer(imported) : null
+      const clip = model.clips.find((entry) => entry.name.toLowerCase().includes('flying')) ?? model.clips[0]
+      const action = mixer && clip ? mixer.clipAction(clip) : null
+      action?.play()
+      view.group.add(imported)
+      view.imported = imported
+      view.mixer = mixer
+      view.action = action
+      view.procedural.visible = false
+    }
+    return model
+  })
   const burstGeometry = new SphereGeometry(1, 8, 6)
   const bursts: Burst[] = []
 
   return {
     group,
+    modelReady,
     impact(x: number, y: number, z: number, large = false) {
       const burstMaterial = new MeshBasicMaterial({
         color: large ? 0x8f3b23 : 0xb85e32,
@@ -348,6 +380,13 @@ export function makePterosaurs(world: World, pterosaurs: Pterosaurs) {
         }
         view.group.position.set(pterosaur.x, pterosaur.y, pterosaur.z)
         view.group.rotation.set(pitch, -pterosaur.heading, bank, 'YXZ')
+        view.mixer?.update(dt)
+        if (view.imported) {
+          if (view.mixer && view.action) {
+            view.action.time = view.flapPhase % Math.max(0.01, view.action.getClip().duration)
+            view.mixer.update(dt)
+          }
+        }
 
         // Wing posture: lift on a climb, bursts of flapping alternating with
         // glides while roaming, swept-back wings in a dive and a hard beat in

@@ -164,6 +164,29 @@ export class ForestThreats {
     return this.list.length
   }
 
+  /** Spawn one decorative predator for the landing scene without starting mission waves. */
+  seedAmbient(kind: ForestThreatKind, x: number, z: number, heading: number) {
+    const id = this.nextId++
+    const threat: ForestThreat = {
+      id,
+      kind,
+      state: 'chase',
+      x,
+      y: groundHeight(x, z),
+      z,
+      heading,
+      speed: 0,
+      vx: 0,
+      vz: 0,
+      health: forestThreatSpecs[kind].health,
+      maxHealth: forestThreatSpecs[kind].health,
+      cooldown: 0,
+      phase: 0,
+    }
+    this.list.push(threat)
+    return threat
+  }
+
   /** Reset the wave schedule and optionally apply the difficulty for the new mission. */
   reset(damageScale = this.damageScale) {
     this.list.length = 0

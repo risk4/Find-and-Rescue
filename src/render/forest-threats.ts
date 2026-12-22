@@ -693,7 +693,7 @@ export function makeForestThreatView() {
     loading.set(kind, request)
   }
 
-  const update = (threats: readonly ForestThreat[], time: number, dt: number) => {
+  const update = (threats: readonly ForestThreat[], time: number, dt: number, showMarkers = true) => {
     for (const impact of impacts) {
       if (impact.life <= 0) continue
       impact.life -= dt
@@ -802,12 +802,14 @@ export function makeForestThreatView() {
         if (moving) bounce = Math.abs(Math.sin(stride)) * (threat.kind === 'giant' ? 0.12 : 0.05)
       }
       const pulse = 1 + Math.sin(time * 5.2 + threat.phase) * 0.08
+      entry.ring.visible = showMarkers
+      entry.badge.visible = showMarkers
       entry.ring.position.y = 0.08 - bounce
       entry.ring.scale.setScalar(entry.radius * 1.15 * pulse)
       entry.badge.position.y = entry.height + 0.85 + Math.sin(time * 4.4 + threat.phase) * 0.08 - bounce
       entry.group.position.set(threat.x, threat.y + bounce, threat.z)
       entry.group.rotation.y = -threat.heading
-      entry.group.rotation.x = threat.state === 'attack' ? Math.sin(threat.phase * 7) * 0.07 : 0
+      entry.group.rotation.x = showMarkers && threat.state === 'attack' ? Math.sin(threat.phase * 7) * 0.07 : 0
     }
     for (const [id, entry] of entries) {
       if (seen.has(id)) continue

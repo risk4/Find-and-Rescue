@@ -1,4 +1,5 @@
 import {
+  AnimationMixer,
   DoubleSide,
   Group,
   Mesh,
@@ -6,6 +7,8 @@ import {
   SphereGeometry,
   type BufferGeometry,
 } from 'three'
+import { loadOceanThreatModel, scaleOceanThreatModel } from './ocean-threat-models.ts'
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
 import { Yard, type Finish } from '../boat/yard.ts'
 import { finishMaterial } from '../helicopter/helicopter.ts'
 import type { World } from '../render/world.ts'
@@ -180,6 +183,9 @@ type Burst = {
 
 type View = {
   group: Group
+  procedural: Group
+  imported: Group | null
+  mixer: AnimationMixer | null
   tail: Mesh
   id: number
   pitch: number
@@ -207,6 +213,9 @@ export function makeSpinosauruses(world: World, spinosauruses: Spinosauruses) {
     group.add(spinosaurusGroup)
     return {
       group: spinosaurusGroup,
+      procedural: spinosaurusGroup,
+      imported: null,
+      mixer: null,
       tail,
       id: spinosaurus.id,
       pitch: 0,
@@ -217,11 +226,27 @@ export function makeSpinosauruses(world: World, spinosauruses: Spinosauruses) {
     }
   }
   const views: View[] = spinosauruses.spinosauruses.map(makeView)
+  const modelReady = loadOceanThreatModel('spinosaurus').then((model) => {
+    if (!model) return
+    scaleOceanThreatModel(model, 13.5)
+    for (const view of views) {
+      const imported = cloneSkinned(model.root) as Group
+      const mixer = model.clips.length ? new AnimationMixer(imported) : null
+      const clip = model.clips.find((entry) => entry.name.toLowerCase().includes('armature')) ?? model.clips[0]
+      if (mixer && clip) mixer.clipAction(clip).play()
+      view.group.add(imported)
+      view.imported = imported
+      view.mixer = mixer
+      view.procedural.visible = false
+    }
+    return model
+  })
   const burstGeometry = new SphereGeometry(1, 8, 6)
   const bursts: Burst[] = []
 
   return {
     group,
+    modelReady,
     impact(x: number, y: number, z: number, large = false) {
       const burstMaterial = new MeshBasicMaterial({
         color: large ? 0x7f1019 : 0xa51d27,
@@ -304,6 +329,8 @@ export function makeSpinosauruses(world: World, spinosauruses: Spinosauruses) {
         }
         view.group.position.set(x, water, z)
         view.group.rotation.set(pitch, -heading + bodyYaw, roll, 'YXZ')
+        view.mixer?.update(dt)
+        if (view.imported && state === 'dead') view.imported.rotation.z = Math.min(Math.PI / 2, Math.max(0, spinosaurus.deadTime * 0.4))
 
         if (splash && dt > 0 && (state === 'swim' || state === 'charge')) {
           view.wakeTimer -= dt

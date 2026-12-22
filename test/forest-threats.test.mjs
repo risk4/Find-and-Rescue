@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { Chase } from '../src/simulation/camera.ts'
 import {
   ForestThreats,
@@ -13,7 +14,7 @@ import {
 import { Gun, stepTracers } from '../src/simulation/guns.ts'
 import { Vector3 } from 'three'
 import { LandVehicle } from '../src/simulation/land-vehicle.ts'
-import { makeForestThreatView } from '../src/render/forest-threats.ts'
+import { makeForestThreatView, paintAlertBadge } from '../src/render/forest-threats.ts'
 import { groundHeight, trailCenterX } from '../src/simulation/terrain.ts'
 import { pickTarget } from '../src/rescue/autofire.ts'
 
@@ -307,4 +308,40 @@ test('Forest threat view renders a red threat ring and floating alert marker', (
     assert.ok(root.children.some((child) => child.type === 'Mesh' && child.geometry?.type === 'RingGeometry'))
     assert.ok(root.children.some((child) => child.type === 'Sprite'))
   }
+})
+
+test('Forest threat warning ring depletes as the creature loses health', () => {
+  const arcs = []
+  const gradient = { addColorStop() {} }
+  const ctx = {
+    clearRect() {},
+    createRadialGradient() {
+      return gradient
+    },
+    beginPath() {},
+    arc(_x, _y, radius, start, end) {
+      arcs.push({ radius, start, end })
+    },
+    fill() {},
+    stroke() {},
+    fillText() {},
+  }
+  const healthArcs = () => arcs.filter((arc) => arc.radius === 43)
+
+  paintAlertBadge(ctx, 1)
+  const full = healthArcs().at(-1)
+  assert.ok(Math.abs(full.end - full.start - Math.PI * 2) < 1e-6)
+
+  arcs.length = 0
+  paintAlertBadge(ctx, 0.5)
+  const half = healthArcs().at(-1)
+  assert.ok(Math.abs(half.end - half.start - Math.PI) < 1e-6)
+  assert.ok(half.end - half.start < full.end - full.start)
+
+  arcs.length = 0
+  paintAlertBadge(ctx, 0)
+  assert.equal(healthArcs().length, 1, 'empty health leaves only the dim ring track')
+
+  const view = readFileSync(new URL('../src/render/forest-threats.ts', import.meta.url), 'utf8')
+  assert.match(view, /updateAlertBadge\(\s*entry\.alert,\s*threat\.maxHealth > 0 \? threat\.health \/ threat\.maxHealth : 0,/)
 })

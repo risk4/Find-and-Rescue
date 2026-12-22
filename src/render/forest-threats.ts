@@ -56,6 +56,7 @@ type Entry = {
   visual: Group
   ring: Mesh
   badge: Sprite
+  alert: AlertBadge
   radius: number
   height: number
   legs: Object3D[]
@@ -67,16 +68,20 @@ type Entry = {
   pose: ModelPose | null
 }
 
-function makeAlertMaterial() {
-  if (typeof document === 'undefined') {
-    return new SpriteMaterial({ color: 0xff3b30, transparent: true, opacity: 0.95, depthTest: false })
-  }
-  const size = 128
-  const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
-  const ctx = canvas.getContext('2d')!
+type AlertBadge = {
+  material: SpriteMaterial
+  texture: CanvasTexture | null
+  ctx: CanvasRenderingContext2D | null
+  ratio: number
+}
+
+const ALERT_SIZE = 128
+
+export function paintAlertBadge(ctx: CanvasRenderingContext2D, ratio: number) {
+  const size = ALERT_SIZE
   const c = size / 2
+  ctx.clearRect(0, 0, size, size)
+
   const glow = ctx.createRadialGradient(c, c, 24, c, c, 60)
   glow.addColorStop(0, 'rgba(255, 59, 48, 0.55)')
   glow.addColorStop(1, 'rgba(255, 59, 48, 0)')
@@ -85,23 +90,64 @@ function makeAlertMaterial() {
   ctx.arc(c, c, 60, 0, Math.PI * 2)
   ctx.fill()
 
+  // Inner red disc stays constant while the outer ring becomes the health arc.
   ctx.fillStyle = '#e83428'
-  ctx.strokeStyle = '#ffffff'
-  ctx.lineWidth = 6
   ctx.beginPath()
-  ctx.arc(c, c, 38, 0, Math.PI * 2)
+  ctx.arc(c, c, 36, 0, Math.PI * 2)
   ctx.fill()
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)'
+  ctx.lineWidth = 7
+  ctx.lineCap = 'round'
+  ctx.beginPath()
+  ctx.arc(c, c, 43, 0, Math.PI * 2)
   ctx.stroke()
+
+  if (ratio > 0) {
+    ctx.strokeStyle = '#ffffff'
+    ctx.beginPath()
+    ctx.arc(c, c, 43, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio)
+    ctx.stroke()
+  }
 
   ctx.fillStyle = '#ffffff'
   ctx.font = '900 54px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillText('!', c, c + 3)
+}
 
+function createAlertBadge(): AlertBadge {
+  if (typeof document === 'undefined') {
+    return {
+      material: new SpriteMaterial({ color: 0xff3b30, transparent: true, opacity: 0.95, depthTest: false }),
+      texture: null,
+      ctx: null,
+      ratio: 1,
+    }
+  }
+  const canvas = document.createElement('canvas')
+  canvas.width = ALERT_SIZE
+  canvas.height = ALERT_SIZE
+  const ctx = canvas.getContext('2d')!
+  paintAlertBadge(ctx, 1)
   const texture = new CanvasTexture(canvas)
   texture.colorSpace = SRGBColorSpace
-  return new SpriteMaterial({ map: texture, transparent: true, depthWrite: false })
+  const material = new SpriteMaterial({ map: texture, transparent: true, depthWrite: false })
+  return { material, texture, ctx, ratio: 1 }
+}
+
+function updateAlertBadge(badge: AlertBadge, ratio: number) {
+  const clamped = Math.max(0, Math.min(1, ratio))
+  if (!badge.ctx || Math.abs(clamped - badge.ratio) < 0.002) return
+  badge.ratio = clamped
+  paintAlertBadge(badge.ctx, clamped)
+  if (badge.texture) badge.texture.needsUpdate = true
+}
+
+function disposeAlertBadge(badge: AlertBadge) {
+  badge.texture?.dispose()
+  badge.material.dispose()
 }
 
 type ModelClip = string | number
@@ -581,8 +627,6 @@ export function makeForestThreatView() {
     side: DoubleSide,
     depthWrite: false,
   })
-  const alertMaterial = makeAlertMaterial()
-
   const resolveClip = (animations: readonly AnimationClip[], selector: ModelClip | null | undefined) => {
     if (selector === null || selector === undefined) return null
     return typeof selector === 'number'
@@ -725,7 +769,8 @@ export function makeForestThreatView() {
         ring.position.y = 0.08
         ring.scale.setScalar(spec.radius * 1.15)
         root.add(ring)
-        const badge = new Sprite(alertMaterial)
+        const alert = createAlertBadge()
+        const badge = new Sprite(alert.material)
         const badgeSize = threat.kind === 'giant' ? 1.35 : 0.85
         badge.scale.set(badgeSize, badgeSize, 1)
         badge.position.y = spec.height + 0.85
@@ -736,6 +781,7 @@ export function makeForestThreatView() {
           visual: built.group,
           ring,
           badge,
+          alert,
           radius: spec.radius,
           height: spec.height,
           legs: built.legs,
@@ -801,6 +847,10 @@ export function makeForestThreatView() {
         })
         if (moving) bounce = Math.abs(Math.sin(stride)) * (threat.kind === 'giant' ? 0.12 : 0.05)
       }
+      updateAlertBadge(
+        entry.alert,
+        threat.maxHealth > 0 ? threat.health / threat.maxHealth : 0,
+      )
       const pulse = 1 + Math.sin(time * 5.2 + threat.phase) * 0.08
       entry.ring.visible = showMarkers
       entry.badge.visible = showMarkers
@@ -814,6 +864,7 @@ export function makeForestThreatView() {
     for (const [id, entry] of entries) {
       if (seen.has(id)) continue
       group.remove(entry.group)
+      disposeAlertBadge(entry.alert)
       entries.delete(id)
     }
   }
@@ -835,7 +886,10 @@ export function makeForestThreatView() {
   }
 
   const clear = () => {
-    for (const entry of entries.values()) group.remove(entry.group)
+    for (const entry of entries.values()) {
+      group.remove(entry.group)
+      disposeAlertBadge(entry.alert)
+    }
     entries.clear()
     for (const burst of impacts) {
       burst.life = 0

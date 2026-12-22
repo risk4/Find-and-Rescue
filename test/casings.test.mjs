@@ -1,13 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { Euler, Quaternion, Vector3 } from 'three'
+import { existsSync, readFileSync } from 'node:fs'
+import { CylinderGeometry, Euler, Matrix4, Quaternion, Vector3 } from 'three'
 import { boatSpecs, helicopterSpecs } from '../src/simulation/models.ts'
 import { Gun, stepCasings } from '../src/simulation/guns.ts'
 import { groundHeight, terrainHeight, trailDeckHeight } from '../src/simulation/terrain.ts'
 import { Helicopter } from '../src/simulation/helicopter.ts'
 import { Vessel } from '../src/simulation/vessel.ts'
-import { Casings } from '../src/render/casings.ts'
+import { Casings, extractCasingGeometry } from '../src/render/casings.ts'
 
 function craftAt(
   position = new Vector3(),
@@ -371,11 +371,15 @@ test('Ground casings keep resting until their lifetime expires, while water swal
   assert.equal(wet.length, 0, 'sea contact still removes the case')
 })
 
-test('Casing renderer uses one instanced mesh and supports an explicit reset', () => {
+test('Casing renderer uses one lit instanced mesh and supports an explicit reset', () => {
   const view = new Casings()
   assert.equal(view.group.children.length, 1)
   const mesh = view.group.children[0]
   assert.equal(mesh.count, 0)
+  assert.equal(mesh.material.isMeshStandardMaterial, true, 'fallback is lit instead of unlit basic')
+  assert.equal(mesh.material.toneMapped, true, 'casings are tone mapped like the rest of the scene')
+  assert.ok(mesh.material.color.r <= 1 && mesh.material.color.g <= 1 && mesh.material.color.b <= 1)
+  assert.equal(mesh.material.emissive.r + mesh.material.emissive.g + mesh.material.emissive.b, 0, 'no emissive glow')
   const make = (x) => ({
     x,
     y: 2,
@@ -399,6 +403,35 @@ test('Casing renderer uses one instanced mesh and supports an explicit reset', (
   assert.ok(mesh.instanceMatrix.array.some((value) => value !== 0))
   view.clear()
   assert.equal(mesh.count, 0)
+})
+
+test('Casing renderer loads the supplied GLB instead of a glowing gold cylinder', () => {
+  const source = readFileSync(new URL('../src/render/casings.ts', import.meta.url), 'utf8')
+  assert.match(source, /models\/others\/bullet_casing\.glb/)
+  assert.match(source, /new GLTFLoader\(\)/)
+  assert.match(source, /extractCasingGeometry\(/)
+  assert.doesNotMatch(source, /MeshBasicMaterial/, 'casings must respond to scene lighting')
+  assert.doesNotMatch(source, /emissive:/, 'casings must not use an emissive glow')
+  assert.doesNotMatch(source, /toneMapped:\s*false/, 'casings must not bypass tone mapping')
+  assert.doesNotMatch(source, /setRGB\(1\.62/, 'casings must not boost colour past HDR white')
+  assert.ok(
+    existsSync(new URL('../models/others/bullet_casing.glb', import.meta.url)),
+    'models/others/bullet_casing.glb exists',
+  )
+})
+
+test('Extracting a casing picks one piece, aligns it upright and normalises its size', () => {
+  const source = new CylinderGeometry(0.5, 0.5, 1, 12)
+  source.applyMatrix4(new Matrix4().makeRotationZ(Math.PI / 2).setPosition(3, 1, -2))
+  const geometry = extractCasingGeometry(source)
+  geometry.computeBoundingBox()
+  const box = geometry.boundingBox
+  assert.ok(Math.abs(box.min.y + 0.5) < 1e-4 && Math.abs(box.max.y - 0.5) < 1e-4)
+  assert.ok(Math.abs(box.min.x + 1) < 1e-4 && Math.abs(box.max.x - 1) < 1e-4)
+  assert.ok(Math.abs(box.min.z + 1) < 1e-4 && Math.abs(box.max.z - 1) < 1e-4)
+  assert.ok(geometry.getAttribute('uv'), 'UVs survive extraction for the brass texture')
+  source.dispose()
+  geometry.dispose()
 })
 
 test('Craft and model swaps preserve world-space tracers and visible casings', () => {

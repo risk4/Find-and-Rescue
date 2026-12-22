@@ -383,6 +383,7 @@ export class Controls {
     const setLandingAmbient = (enabled: boolean) => {
       this.landingAmbient = enabled && this.startLocked
       startScreen.classList.toggle('landing-live-scene', this.landingAmbient)
+      document.body.classList.toggle('landing-active', this.landingAmbient)
       window.dispatchEvent(new CustomEvent('landing-ambient', { detail: this.landingAmbient }))
     }
     setLandingAmbient(true)

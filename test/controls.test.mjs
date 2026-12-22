@@ -44,3 +44,8 @@ test('Controls expose togglePause and resetCamera for the sea HUD toolbar', () =
   assert.match(controls, /resetCamera\(\)/)
   assert.match(controls, /case 'Space':\s*this\.togglePause\(\)/)
 })
+
+test('Game canvas receives mouse drags during play but stays click-through on the landing page', () => {
+  assert.match(shell, /body:not\(\.landing-active\) #game \{\s*pointer-events: auto;/)
+  assert.match(shell, /body\.landing-active #hud,/)
+})

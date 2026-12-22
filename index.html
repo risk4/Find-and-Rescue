@@ -1910,6 +1910,9 @@
       body #game {
         display: block;
       }
+      body:not(.landing-active) #game {
+        pointer-events: auto;
+      }
       #start-screen.landing-live-scene {
         background: transparent;
       }

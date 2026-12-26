@@ -770,3 +770,8 @@ export function isBoatModel(value: unknown): value is BoatModelId {
 export function isHelicopterModel(value: unknown): value is HelicopterModelId {
   return value === 'rescue' || value === 'mh60r' || value === 'apache' || value === 'k52'
 }
+
+/** Armed variants carry the primary gun and automatic anti-submarine torpedoes; rescue craft stay unarmed. */
+export function isArmedCraft(spec: BoatSpec | HelicopterSpec): boolean {
+  return Boolean(spec.gun) && spec.armament.length > 0
+}

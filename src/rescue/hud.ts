@@ -15,19 +15,52 @@ const hints: Record<Hint, [string, string]> = {
   winch: ['Turunkan derek', 'Melayanglah rendah di atas korban lalu tekan G agar keranjang turun ke air. Setelah menyentuh korban, derek naik otomatis.'],
 }
 
-const help: Record<CraftKind, string[]> = {
-  boat: [
-    '<b>W / S</b> Percepat atau perlambat · <b>A / D</b> Belok',
-    'Dekati korban dengan <b>pelan</b> (di bawah ±17 kn) sampai jaraknya kurang dari 16 m.',
-    'Model tempur <b>RB-S III</b>: tahan <b>Q</b> atau tombol <b>Tembak</b> untuk menembak senapan mesin ke arah haluan. Tembak otomatis (tombol <b>V</b> atau Setelan) membidik hiu, pterosaurus, dan spinosaurus yang mengancam; menahan Q tetap menembak manual.',
-    '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> menukik ke korban atau kendaraan, <b>Spinosaurus</b> menyerang korban atau perahu, dan <b>Belut raksasa</b> menyerang kendaraan saja. Ancaman bisa bertambah jika misi berlarut; mode kesulitan dapat diubah lewat Setelan. Tembak dari model tempur atau dekati korban agar hiu mundur.',
-  ],
-  helicopter: [
-    '<b>W / S</b> Maju atau mundur · <b>A / D</b> Belok · <b>Shift</b> Naik · <b>C</b> Turun',
-    'Melayang di atas korban, tekan <b>G</b> untuk menurunkan keranjang ke air dan tahan sampai korban masuk keranjang; derek naik sendiri setelah korban terambil.',
-    'Model tempur <b>MH-60R/CG</b>, <b>Apache</b>, dan <b>Ka-52</b>: tahan <b>Q</b> atau tombol <b>Tembak</b> untuk menembak senapan mesin ke arah haluan. Tembak otomatis (tombol <b>V</b> atau Setelan) membidik hiu, pterosaurus, dan spinosaurus yang mengancam; menahan Q tetap menembak manual.',
-    '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> menukik ke korban atau helikopter, <b>Spinosaurus</b> menyerang korban atau perahu, dan <b>Belut raksasa</b> menyerang kendaraan saja. Ancaman bertambah jika misi berlarut; pilih tingkat kesulitan di Setelan. Tembak dari model tempur atau dekati korban agar hiu mundur.',
-  ],
+interface HelpCopy {
+  controls: string[]
+  unarmed: string
+  armed: string
+  threats: string
+  threatsUnarmed: string
+}
+
+const help: Record<CraftKind, HelpCopy> = {
+  boat: {
+    controls: [
+      '<b>W / S</b> Percepat atau perlambat · <b>A / D</b> Belok',
+      'Dekati korban dengan <b>pelan</b> (di bawah ±17 kn) sampai jaraknya kurang dari 16 m.',
+    ],
+    unarmed:
+      'Rescue 45 adalah perahu penyelamat tanpa senjata: fokus pada kecepatan dan kelincahan untuk menjemput korban serta menghindari ancaman.',
+    armed:
+      'Model tempur <b>RB-S III</b>: tahan <b>Q</b> atau tombol <b>Tembak</b> untuk menembak senapan mesin ke arah haluan. Tembak otomatis (tombol <b>V</b> atau Setelan) membidik hiu, pterosaurus, dan spinosaurus yang mengancam serta meluncurkan torpedo anti-kapal selam ke sasaran bawah laut; menahan Q tetap menembak manual.',
+    threats:
+      '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> menukik ke korban atau kendaraan, <b>Spinosaurus</b> menyerang korban atau perahu, dan <b>Belut raksasa</b> menyerang kendaraan saja. Ancaman bisa bertambah jika misi berlarut; mode kesulitan dapat diubah lewat Setelan. Tembak dari model tempur atau dekati korban agar hiu mundur.',
+    threatsUnarmed:
+      '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> menukik ke korban atau kendaraan, <b>Spinosaurus</b> menyerang korban atau perahu, dan <b>Belut raksasa</b> menyerang kendaraan saja. Ancaman bisa bertambah jika misi berlarut; mode kesulitan dapat diubah lewat Setelan. Andalkan kecepatan dan kelincahan; dekati korban agar hiu mundur.',
+  },
+  helicopter: {
+    controls: [
+      '<b>W / S</b> Maju atau mundur · <b>A / D</b> Belok · <b>Shift</b> Naik · <b>C</b> Turun',
+      'Melayang di atas korban, tekan <b>G</b> untuk menurunkan keranjang ke air dan tahan sampai korban masuk keranjang; derek naik sendiri setelah korban terambil.',
+    ],
+    unarmed:
+      'Helikopter Rescue adalah helikopter SAR tanpa senjata: fokus pada kecepatan dan manuver untuk menjangkau korban serta menghindari ancaman.',
+    armed:
+      'Model tempur <b>MH-60R/CG</b>, <b>Apache</b>, dan <b>Ka-52</b>: tahan <b>Q</b> atau tombol <b>Tembak</b> untuk menembak senapan mesin ke arah haluan. Tembak otomatis (tombol <b>V</b> atau Setelan) membidik hiu, pterosaurus, dan spinosaurus yang mengancam serta meluncurkan torpedo anti-kapal selam ke sasaran bawah laut; menahan Q tetap menembak manual.',
+    threats:
+      '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> menukik ke korban atau helikopter, <b>Spinosaurus</b> menyerang korban atau perahu, dan <b>Belut raksasa</b> menyerang kendaraan saja. Ancaman bertambah jika misi berlarut; pilih tingkat kesulitan di Setelan. Tembak dari model tempur atau dekati korban agar hiu mundur.',
+    threatsUnarmed:
+      '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> menukik ke korban atau helikopter, <b>Spinosaurus</b> menyerang korban atau perahu, dan <b>Belut raksasa</b> menyerang kendaraan saja. Ancaman bertambah jika misi berlarut; pilih tingkat kesulitan di Setelan. Andalkan kecepatan dan manuver; dekati korban agar hiu mundur.',
+  },
+}
+
+export function craftHelp(craft: CraftKind, armed: boolean): string[] {
+  const copy = help[craft]
+  return [
+    ...copy.controls,
+    armed ? copy.armed : copy.unarmed,
+    armed ? copy.threats : copy.threatsUnarmed,
+  ]
 }
 
 export interface ThreatCounts {
@@ -402,7 +435,8 @@ export class Hud {
   }
 
   private renderHelp() {
-    el('help-craft').innerHTML = help[this.craft].map((l) => '<li>' + l + '</li>').join('')
+    const lines = craftHelp(this.craft, this.armed)
+    el('help-craft').innerHTML = lines.map((l) => '<li>' + l + '</li>').join('')
     el('help-title').textContent = this.craft === 'boat' ? 'Bantuan · Perahu' : 'Bantuan · Helikopter'
   }
 
@@ -482,7 +516,9 @@ export class Hud {
       stats.lost === 0
         ? 'Semua korban aman. Laut kembali tenang untuk misi berikutnya.'
         : stats.saved === 0
-          ? 'Tidak ada korban yang berhasil diselamatkan. Coba lagi dan tembak ancaman lebih awal.'
+          ? this.armed
+            ? 'Tidak ada korban yang berhasil diselamatkan. Coba lagi dan tembak ancaman lebih awal.'
+            : 'Tidak ada korban yang berhasil diselamatkan. Coba lagi dan jemput korban lebih cepat.'
           : 'Sebagian korban berhasil diselamatkan. Coba lagi untuk menyelamatkan semuanya.'
     const active = document.activeElement
     this.summaryOpener =
@@ -569,7 +605,9 @@ export class Hud {
         this.say(
           'warn',
           'Korban diserang pterosaurus!',
-          'Pterosaurus mencengkeram satu korban. Tembak pterosaurus berikutnya lebih awal dari model tempur.',
+          this.armed
+            ? 'Pterosaurus mencengkeram satu korban. Tembak pterosaurus berikutnya lebih awal dari model tempur.'
+            : 'Pterosaurus mencengkeram satu korban. Jauhilah dan selamatkan korban berikutnya lebih cepat.',
           8000,
           true,
         )
@@ -577,7 +615,9 @@ export class Hud {
         this.say(
           'warn',
           'Pterosaurus menyerang kendaraan!',
-          `Pterosaurus menyerang ${where} Anda. Tembak atau segera menjauh.`,
+          this.armed
+            ? `Pterosaurus menyerang ${where} Anda. Tembak atau segera menjauh.`
+            : `Pterosaurus menyerang ${where} Anda. Segera menjauh dan hindari jalur serangannya.`,
           7000,
           true,
         )
@@ -605,7 +645,9 @@ export class Hud {
         this.say(
           'warn',
           'Spinosaurus menyerang korban!',
-          'Spinosaurus mencapai satu korban. Tembak spinosaurus berikutnya lebih awal dari model tempur.',
+          this.armed
+            ? 'Spinosaurus mencapai satu korban. Tembak spinosaurus berikutnya lebih awal dari model tempur.'
+            : 'Spinosaurus mencapai satu korban. Jauhi spinosaurus dan selamatkan korban berikutnya lebih cepat.',
           8000,
           true,
         )
@@ -613,7 +655,9 @@ export class Hud {
         this.say(
           'warn',
           'Spinosaurus menabrak perahu!',
-          'Kecepatan perahu berkurang. Tembak spinosaurus dari model tempur atau jauhi jalurnya.',
+          this.armed
+            ? 'Kecepatan perahu berkurang. Tembak spinosaurus dari model tempur atau jauhi jalurnya.'
+            : 'Kecepatan perahu berkurang. Jauhi jalurnya dan andalkan kecepatan untuk menjauh.',
           7000,
           true,
         )
@@ -626,11 +670,27 @@ export class Hud {
     if (e.type === 'wounded') return
     const name = this.creatureName
     if (e.type === 'threat') {
-      this.say('warn', `${name} mendekati kendaraan!`, this.armed && this.auto
-        ? 'Senapan membidik otomatis. Torpedo juga akan menyerang; segera menjauh dari jalurnya.'
-        : 'Ancaman ini hanya menyerang kendaraan. Menjauh atau gunakan model tempur untuk menembaknya.', 8000, true)
+      this.say(
+        'warn',
+        `${name} mendekati kendaraan!`,
+        this.armed && this.auto
+          ? 'Senapan dan torpedo membidik otomatis. Segera menjauh dari jalurnya.'
+          : this.armed
+            ? 'Arahkan haluan ke arahnya dan tahan Q atau tombol Tembak. Aktifkan tembak otomatis (V) agar torpedo menyerang.'
+            : 'Ancaman ini hanya menyerang kendaraan. Menjauh atau gunakan model tempur untuk menembaknya.',
+        8000,
+        true,
+      )
     } else if (e.type === 'attack') {
-      this.say('warn', `${name} menyerang kendaraan!`, 'Kendaraan mengalami kerusakan. Menjauh atau balas dengan senapan dan torpedo.', 7000, true)
+      this.say(
+        'warn',
+        `${name} menyerang kendaraan!`,
+        this.armed
+          ? 'Kendaraan mengalami kerusakan. Menjauh atau balas dengan senapan dan torpedo.'
+          : 'Kendaraan mengalami kerusakan. Menjauh dari jalurnya atau gunakan model tempur untuk menembaknya.',
+        7000,
+        true,
+      )
     } else if (e.type === 'killed') {
       this.say('good', `${name} dikalahkan`, 'Ancaman laut raksasa telah dihentikan.', 6000)
     }

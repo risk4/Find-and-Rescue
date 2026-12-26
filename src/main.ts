@@ -85,7 +85,7 @@ import {
 import { Helicopter } from './simulation/helicopter.ts'
 import { Vessel } from './simulation/vessel.ts'
 import { Weather } from './simulation/weather.ts'
-import type { BoatModelId, HelicopterModelId } from './simulation/models.ts'
+import { isArmedCraft, type BoatModelId, type HelicopterModelId } from './simulation/models.ts'
 
 declare function loadingProgress(percent: number): void
 const landingBackdrop = document.getElementById('landing-backdrop') as HTMLImageElement | null
@@ -418,8 +418,15 @@ async function launch() {
   function resetGuns() {
     // Tracers and casings live in world space. Keep them in flight while the
     // player swaps craft or changes model; only the weapon cadence is reset.
-    gun = active.spec.gun ? new Gun(active.spec.gun) : null
-    hud?.setArmed(!!gun)
+    const spec = active.spec
+    gun = isArmedCraft(spec) && spec.gun ? new Gun(spec.gun) : null
+    hud?.setArmed(Boolean(gun))
+    if (!gun) {
+      // Unarmed rescue craft carry no anti-submarine torpedoes or ammunition.
+      torpedoes.shots.length = 0
+      torpedoes.cooldown = 0
+      torpedoView.update(torpedoes.shots)
+    }
     fireHeld = false
   }
   function resetForestGun() {
@@ -1326,7 +1333,9 @@ async function launch() {
 
           const allTargets = gatherTargets()
           const allThreats = gatherThreats()
-          if (controls.autoFire && torpedoes.update(dt, {
+          // Only armed craft carry anti-submarine torpedoes; rescue models
+          // focusing on speed have no weapons or ammunition.
+          if (gun && controls.autoFire && torpedoes.update(dt, {
             x: active.position.x, y: active.position.y, z: active.position.z,
             vx: active.velocity?.x ?? active.course.x,
             vy: active.velocity?.y ?? 0,
@@ -1334,7 +1343,7 @@ async function launch() {
           }, allThreats, allTargets)) {
             notify('Torpedo anti-kapal selam diluncurkan')
           }
-          torpedoes.step(dt, allTargets, (kind, id, x, y, z, damage) => {
+          if (gun) torpedoes.step(dt, allTargets, (kind, id, x, y, z, damage) => {
             spray.rescueBurst(x, y, z, time)
             if (kind === 'shark') {
               const event = sharks.hit(id, damage)

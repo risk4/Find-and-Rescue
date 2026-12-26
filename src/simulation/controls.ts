@@ -8,6 +8,7 @@ import type { Lightning } from '../atmosphere/lightning.ts'
 import {
   boatSpecs,
   helicopterSpecs,
+  isArmedCraft,
   isBoatModel,
   isHelicopterModel,
   type BoatModelId,
@@ -286,7 +287,7 @@ export class Controls {
     return isHelicopterModel(value) ? value : 'rescue'
   }
 
-  // Whether the gun aims and fires by itself at a threat to rescuer or craft.
+  // Whether armed craft aim and fire their gun and torpedoes by themselves.
   get autoFire() {
     return this.autoFireSwitch.checked
   }
@@ -296,13 +297,14 @@ export class Controls {
     return this.keys.has('KeyQ') || Boolean(this.touch?.firing)
   }
 
-  private syncArmed() {
-    if (this.forestMode) {
-      this.touch?.setArmed(landVehicleSpecs[this.landVehicle].armed)
-      return
-    }
+  private get armed() {
+    if (this.forestMode) return Boolean(landVehicleSpecs[this.landVehicle].armed)
     const spec = this.craft === 'boat' ? boatSpecs[this.boat] : helicopterSpecs[this.heli]
-    this.touch?.setArmed(Boolean(spec.gun))
+    return isArmedCraft(spec)
+  }
+
+  private syncArmed() {
+    this.touch?.setArmed(this.armed)
   }
 
   // True once per press of the winch button or key.
@@ -578,10 +580,14 @@ export class Controls {
         this.autoFire
           ? this.forestMode
             ? 'Tembak otomatis aktif · kendaraan tempur membidik ancaman hutan dari segala arah · Q tembak manual'
-            : 'Tembak otomatis aktif · senapan membidik hiu, pterosaurus, dan spinosaurus yang mengancam · Q tembak manual'
+            : this.armed
+              ? 'Tembak otomatis aktif · senapan dan torpedo membidik hiu, pterosaurus, dan spinosaurus yang mengancam · Q tembak manual'
+              : 'Tembak otomatis aktif · model penyelamat tanpa senjata, pilih model tempur untuk memakainya'
           : this.forestMode
             ? 'Tembak otomatis mati · tahan Q untuk menembak manual di kendaraan tempur'
-            : 'Tembak otomatis mati · tahan Q untuk menembak manual',
+            : this.armed
+              ? 'Tembak otomatis mati · tahan Q atau tombol Tembak untuk menembak manual'
+              : 'Tembak otomatis mati · model penyelamat tanpa senjata',
         2800,
       )
     }
@@ -598,10 +604,7 @@ export class Controls {
       this.touch?.setLift(!this.forestMode && this.craft === 'helicopter')
       this.syncArmed()
       wake()
-      const armed = Boolean(
-        this.craft === 'boat' ? boatSpecs[this.boat].gun : helicopterSpecs[this.heli].gun,
-      )
-      const fireHint = armed ? ' · Q Tembak' : ''
+      const fireHint = this.armed ? ' · Q Tembak' : ''
       notify(
         this.craft === 'helicopter'
           ? `Helikopter\nW/S Maju/mundur · A/D Belok · Shift Naik · C Turun · G Derek${fireHint}`
@@ -652,7 +655,7 @@ export class Controls {
       const spec = boatSpecs[next]
       this.syncArmed()
       notify(
-        `Model perahu: ${spec.name} · ${spec.uiDetail}${spec.gun ? ' · Q Tembak' : ''}`,
+        `Model perahu: ${spec.name} · ${spec.uiDetail}${isArmedCraft(spec) ? ' · Q Tembak' : ''}`,
         3200,
       )
     }
@@ -665,7 +668,7 @@ export class Controls {
       const spec = helicopterSpecs[next]
       this.syncArmed()
       notify(
-        `Model helikopter: ${spec.name} · ${spec.uiDetail}${spec.gun ? ' · Q Tembak' : ''}`,
+        `Model helikopter: ${spec.name} · ${spec.uiDetail}${isArmedCraft(spec) ? ' · Q Tembak' : ''}`,
         3400,
       )
     }

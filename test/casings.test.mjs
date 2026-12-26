@@ -438,7 +438,7 @@ test('Craft and model swaps preserve world-space tracers and visible casings', (
   const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
   const reset = source.match(/function resetGuns\(\) \{[\s\S]*?\n  \}/)
   assert.ok(reset, 'the weapon reset helper is present')
-  assert.match(reset[0], /new Gun\(active\.spec\.gun\)/)
+  assert.match(reset[0], /isArmedCraft\(spec\) && spec\.gun \? new Gun\(spec\.gun\) : null/)
   assert.doesNotMatch(source, /tracers\.length\s*=\s*0/)
   assert.doesNotMatch(source, /casings\.length\s*=\s*0/)
   assert.doesNotMatch(source, /effects\.clear\(\)/)

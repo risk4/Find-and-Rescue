@@ -28,7 +28,7 @@ const COOLDOWN = 5.5
 const SEEK_RADIUS = 1100
 const BODY_RADIUS = 3.2
 
-/** Automatic anti-submarine ordnance, independent of machine-gun targeting. */
+/** Automatic anti-submarine ordnance for armed craft, independent of machine-gun targeting. */
 export class Torpedoes {
   readonly shots: Torpedo[] = []
   cooldown = 0

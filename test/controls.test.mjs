@@ -42,7 +42,14 @@ test('Forest auto-fire copy describes the full-circle turret', () => {
 test('Controls expose togglePause and resetCamera for the sea HUD toolbar', () => {
   assert.match(controls, /togglePause\(\)/)
   assert.match(controls, /resetCamera\(\)/)
+  assert.match(controls, /toggleCamera\(\)/)
+  assert.match(controls, /case 'KeyP':/)
   assert.match(controls, /case 'Space':\s*this\.togglePause\(\)/)
+})
+
+test('Camera toolbar buttons advertise the POV toggle shortcut', () => {
+  assert.match(shell, /id="hud-action-camera"[^>]*aria-pressed="false"[^>]*aria-keyshortcuts="P"/)
+  assert.match(shell, /id="forest-action-camera"[^>]*aria-pressed="false"[^>]*aria-keyshortcuts="P"/)
 })
 
 test('Game canvas receives mouse drags during play but stays click-through on the landing page', () => {

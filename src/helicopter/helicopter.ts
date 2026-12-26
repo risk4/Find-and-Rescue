@@ -143,6 +143,8 @@ export function makeHelicopter(world: World, model: HelicopterModelId = 'rescue'
 
   return {
     object,
+    /** Airframe only; the rescue hoist hangs separately so POV can hide the hull. */
+    hull,
     dispose() {
       for (const decal of decals) {
         decal.geometry.dispose()

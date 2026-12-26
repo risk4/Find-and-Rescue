@@ -175,6 +175,7 @@ async function launch() {
   const startBoat = initialBoat(options)
   const startHeli = initialHeli(options)
   const startWeather = initialWeather(options)
+  const startCraft = initialCraft(options)
   let vessel = new Vessel(startBoat)
   let boat = makeBoat(world, startBoat)
   let heli = new Helicopter(startHeli)
@@ -186,6 +187,10 @@ async function launch() {
   const weather = new Weather(startWeather, seed ^ 0x6c8e9cf5)
   const events = new Encounters(ocean.sea.rogue, seed, initialEncounters(options))
   const camera = new Chase()
+  camera.setCraft(
+    forest ? 'land-vehicle' : startCraft,
+    forest ? landVehicle!.model : startCraft === 'boat' ? startBoat : startHeli,
+  )
   const audioRight = new Vector3()
   const audioOffset = new Vector3()
   function threatPan(x: number, z: number) {
@@ -202,7 +207,7 @@ async function launch() {
     sound,
     storm,
     events.enabled,
-    initialCraft(options),
+    startCraft,
     startWeather,
     startBoat,
     startHeli,
@@ -220,9 +225,15 @@ async function launch() {
         restart: () => restartForest(),
         pause: () => controls.togglePause(),
         camera: () => {
-          controls.resetCamera()
-          notify('Kamera dipusatkan ke belakang kendaraan', 1800)
+          const mode = controls.toggleCamera()
+          notify(
+            mode === 'pov'
+              ? 'Kamera POV aktif · seret untuk melihat, R memusatkan'
+              : 'Kamera belakang aktif',
+            2200,
+          )
           canvas.focus({ preventScroll: true })
+          return mode
         },
         siren: (on) => {
           sound.setSiren(on)
@@ -250,8 +261,9 @@ async function launch() {
         restart: () => restartGame(),
         pause: () => controls.togglePause(),
         camera: () => {
-          controls.resetCamera()
+          const mode = controls.toggleCamera()
           canvas.focus({ preventScroll: true })
+          return mode
         },
         siren: (on) => {
           sound.setSiren(on)
@@ -426,10 +438,11 @@ async function launch() {
       active = vessel
     }
     craft = next
-    boat.group.visible = next === 'boat'
+    boat.group.visible = next === 'boat' && !camera.isPov
     copter.object.visible = next === 'helicopter'
+    copter.hull.visible = !camera.isPov
     world.uCraft.value = next === 'boat' ? 1 : 0
-    camera.setCraft(next)
+    camera.setCraft(next, next === 'boat' ? vessel.model : heli.model)
     spray.resetSurface()
     resetGuns()
   }
@@ -465,9 +478,10 @@ async function launch() {
     disposeGroup(boat.group)
     const nextBoat = makeBoat(world, next)
     scene.add(nextBoat.group)
-    nextBoat.group.visible = wasVisible && craft === 'boat'
+    nextBoat.group.visible = wasVisible && craft === 'boat' && !camera.isPov
     boat = nextBoat
     vessel = nextVessel
+    if (craft === 'boat') camera.setCraft('boat', vessel.model)
     if (wasActive) {
       active = nextVessel
       resetGuns()
@@ -500,8 +514,10 @@ async function launch() {
     const nextCopter = makeHelicopter(world, next)
     scene.add(nextCopter.object)
     nextCopter.object.visible = wasVisible && craft === 'helicopter'
+    nextCopter.hull.visible = !camera.isPov
     copter = nextCopter
     heli = nextHeli
+    if (craft === 'helicopter') camera.setCraft('helicopter', heli.model)
     if (wasActive) {
       active = nextHeli
       resetGuns()
@@ -523,9 +539,11 @@ async function launch() {
     replacement.attitude.copy(old.attitude)
     replacement.velocity.copy(old.velocity)
     landVehicle = replacement
+    camera.setCraft('land-vehicle', landVehicle.model)
     landView = makeLandVehicle(next)
     landView.setHeadlights((1.6 - (forestWeather?.current.sun ?? 2.3)) / 1.3)
     prepareLandView(landView)
+    landView.group.visible = !camera.isPov
     scene.add(landView.group)
     void landView.modelReady.then(() => {
       if (landView) prepareLandView(landView)
@@ -642,9 +660,11 @@ async function launch() {
     const replacement = new LandVehicle(model)
     replacement.place(0, 0, 0)
     landVehicle = replacement
+    camera.setCraft('land-vehicle', landVehicle.model)
     landView = makeLandVehicle(model)
     landView.setHeadlights((1.6 - (forestWeather?.current.sun ?? 2.3)) / 1.3)
     prepareLandView(landView)
+    landView.group.visible = !camera.isPov
     scene.add(landView.group)
     void landView.modelReady.then(() => {
       if (landView) prepareLandView(landView)
@@ -841,6 +861,7 @@ async function launch() {
             }
             forestThreatView.update(forestThreats.list, time, dt, false)
           }
+          landView.group.visible = true
           landView.update(landVehicle, null)
           camera.camera.position.set(78, 42, 96)
           camera.camera.lookAt(4, 5, 35)
@@ -1106,6 +1127,8 @@ async function launch() {
         effects.update(tracers, dt)
         spentCasings.update(casings)
         camera.update(landVehicle, forestGround, delta)
+        // A first-person camera sits inside the model, so hide its own hull.
+        landView.group.visible = !camera.isPov
         const shaftStrength = forestWeather
           ? Math.max(0, Math.min(1, (forestWeather.current.sun - 0.85) / 1.8)) *
             (1 - forestWeather.current.snow * 0.8) *
@@ -1457,6 +1480,11 @@ async function launch() {
         world.uStorm.value = ocean.sea.surge
       }
       camera.update(active, ocean.sea, delta)
+      // Hide the active hull in first-person so it never blocks the view. The
+      // helicopter's rescue hoist still hangs below the camera in POV.
+      boat.group.visible = craft === 'boat' && !camera.isPov
+      copter.object.visible = craft === 'helicopter'
+      copter.hull.visible = !camera.isPov
       victimView.update(ocean.sea, time)
       baseView?.update(ocean.sea, time)
       const maxSpeedKmh =

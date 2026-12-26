@@ -1,3 +1,4 @@
+import type { CameraMode } from '../simulation/camera.ts'
 import { streamCenterX, terrainHeight, trailCenterX } from '../simulation/terrain.ts'
 
 export interface ForestHudAmmo {
@@ -42,7 +43,7 @@ export interface ForestSummaryStats {
 export interface ForestHudActions {
   restart: () => void
   pause?: () => boolean
-  camera?: () => void
+  camera?: () => CameraMode | void
   siren?: (on: boolean) => void
   repair?: () => void
 }
@@ -83,7 +84,7 @@ const forestHelpHtml = [
   '<li><b>W / S</b> Percepat / rem · <b>A / D</b> Kemudi</li>',
   '<li><b>Q</b> Tembak senjata kendaraan tempur (tahan)</li>',
   '<li><b>V</b> Tembak otomatis untuk ancaman hutan dari segala arah</li>',
-  '<li><b>R</b> Reset kamera · <b>H</b> Bantuan · <b>Spasi</b> Jeda</li>',
+  '<li><b>P</b> Ganti kamera POV · <b>R</b> Reset kamera · <b>H</b> Bantuan · <b>Spasi</b> Jeda</li>',
   '<li><b>M</b> Suara · <b>F</b> Layar penuh</li>',
   '</ul>',
   '<p>Selongsong bekas memantul dan menggelinding di jalan atau tanah sebelum berhenti.</p>',
@@ -185,7 +186,11 @@ export class ForestHud {
       else if (document.fullscreenEnabled) void document.documentElement.requestFullscreen().catch(() => {})
     })
     this.actionCamera.addEventListener('click', () => {
-      this.actions.camera?.()
+      const mode = this.actions.camera?.()
+      if (mode) this.setCameraMode(mode)
+    })
+    window.addEventListener('storm-camera', (event) => {
+      this.setCameraMode((event as CustomEvent<CameraMode>).detail)
     })
     this.actionSiren.addEventListener('click', () => {
       this.setSiren(!this.sirenOn)
@@ -212,6 +217,17 @@ export class ForestHud {
         if (event.target !== this.restartButton) event.stopPropagation()
       }
     })
+  }
+
+  /** Reflect the active camera mode on the HUD camera button. */
+  setCameraMode(mode: CameraMode) {
+    const pov = mode === 'pov'
+    this.actionCamera.setAttribute('aria-pressed', String(pov))
+    this.actionCamera.setAttribute(
+      'aria-label',
+      pov ? 'Kamera POV aktif, kembali ke kamera belakang' : 'Ganti ke kamera POV',
+    )
+    this.actionCamera.title = pov ? 'Kamera POV aktif (P)' : 'Ganti kamera POV (P)'
   }
 
   private setSiren(on: boolean) {

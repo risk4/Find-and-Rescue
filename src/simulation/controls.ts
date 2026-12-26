@@ -1,6 +1,6 @@
 import { touchControls } from './touch.ts'
 import { clamp } from './math.ts'
-import type { Chase } from './camera.ts'
+import type { CameraMode, Chase } from './camera.ts'
 import type { CraftKind } from './craft.ts'
 import type { Helm } from './vessel.ts'
 import type { StormAudio } from '../atmosphere/audio.ts'
@@ -209,6 +209,7 @@ export class Controls {
   private readonly sound: StormAudio
   private readonly forestMode: boolean
   private readonly resetView: () => void
+  private readonly toggleView: () => CameraMode = () => 'chase'
   private readonly wakeView: () => void
 
   private readonly encounterSwitch = document.querySelector<HTMLInputElement>('#encounters')!
@@ -347,6 +348,14 @@ export class Controls {
   resetCamera() {
     this.resetView()
     this.wakeView()
+  }
+
+  /** Toggle between the chase camera and the first-person POV camera. */
+  toggleCamera() {
+    const mode = this.toggleView()
+    window.dispatchEvent(new CustomEvent<CameraMode>('storm-camera', { detail: mode }))
+    this.wakeView()
+    return mode
   }
 
   /** Suspend game input while a modal summary is open. */
@@ -679,6 +688,7 @@ export class Controls {
       this.touch?.sync()
     }
     this.resetView = resetCamera
+    this.toggleView = () => camera.toggleMode()
     const clear = () => {
       this.keys.clear()
       this.fingers.clear()
@@ -730,6 +740,7 @@ export class Controls {
           'KeyD',
           'KeyQ',
           'KeyV',
+          'KeyP',
           'KeyR',
           'KeyF',
           'KeyH',
@@ -787,6 +798,16 @@ export class Controls {
               .catch(() => notify('Layar penuh tidak tersedia.'))
           else notify('Gunakan mode layar penuh browser.')
           break
+        case 'KeyP': {
+          const mode = this.toggleCamera()
+          notify(
+            mode === 'pov'
+              ? 'Kamera POV aktif · seret untuk melihat, R memusatkan'
+              : 'Kamera belakang aktif',
+            2200,
+          )
+          break
+        }
         case 'KeyR':
           resetCamera()
           break

@@ -1,3 +1,4 @@
+import type { CameraMode } from '../simulation/camera.ts'
 import type { CraftKind } from '../simulation/craft.ts'
 import { LiveAnnouncer } from './live-region.ts'
 import { total, type Event, type Hint, type Rescue } from './rescue.ts'
@@ -50,8 +51,8 @@ export interface HudActions {
   restart?: () => void
   /** Toggle pause and return the resulting paused state. */
   pause?: () => boolean
-  /** Recenter the chase camera. */
-  camera?: () => void
+  /** Toggle the chase / first-person POV camera and return the new mode. */
+  camera?: () => CameraMode | void
   /** Switch the rescue siren on or off. */
   siren?: (on: boolean) => void
   /** Repair hull damage/refuel the craft. */
@@ -263,8 +264,24 @@ export class Hud {
       else this.say('info', 'Layar penuh', 'Gunakan mode layar penuh browser.', 3000)
     })
     this.actionCamera.addEventListener('click', () => {
-      this.actions.camera?.()
-      this.say('info', 'Kamera dipusatkan', 'Sudut kamera kembali di belakang kendaraan.', 2200)
+      const mode = this.actions.camera?.()
+      if (mode === 'pov') {
+        this.setCameraMode('pov')
+        this.say(
+          'info',
+          'Kamera POV',
+          'Sudut pandang pengemudi. Seret untuk melihat sekitar, R memusatkan kamera.',
+          2600,
+        )
+      } else if (mode === 'chase') {
+        this.setCameraMode('chase')
+        this.say('info', 'Kamera belakang', 'Sudut kamera kembali di belakang kendaraan.', 2200)
+      } else {
+        this.say('info', 'Kamera dipusatkan', 'Sudut kamera kembali di belakang kendaraan.', 2200)
+      }
+    })
+    window.addEventListener('storm-camera', (event) => {
+      this.setCameraMode((event as CustomEvent<CameraMode>).detail)
     })
     this.actionSiren.addEventListener('click', () => {
       this.setSiren(!this.sirenOn)
@@ -337,6 +354,17 @@ export class Hud {
     this.setSiren(false)
     this.actions.siren?.(false)
     this.syncPause(false)
+  }
+
+  /** Reflect the active camera mode on the HUD camera button. */
+  setCameraMode(mode: CameraMode) {
+    const pov = mode === 'pov'
+    this.actionCamera.setAttribute('aria-pressed', String(pov))
+    this.actionCamera.setAttribute(
+      'aria-label',
+      pov ? 'Kamera POV aktif, kembali ke kamera belakang' : 'Ganti ke kamera POV',
+    )
+    this.actionCamera.title = pov ? 'Kamera POV aktif (P)' : 'Ganti kamera POV (P)'
   }
 
   private setSiren(on: boolean) {

@@ -272,6 +272,7 @@ async function launch() {
         repair: () => {
           vessel.damage = 0
           heli.damage = 0
+          seaCriticalNotified = false
           fuel = 1
           fuelLowNotified = false
           fuelEmptyNotified = false
@@ -347,6 +348,21 @@ async function launch() {
     landingRenderSize = true
   }
   forceCanvasSize()
+  // Leave the landing showcase clean: threat models should depth-test normally
+  // and stay visible again once the mission scene takes over.
+  function restoreOceanThreatLayers() {
+    if (forest) return
+    for (const view of [pterosaurView, spinosaurusView]) {
+      if (!view) continue
+      view.group.visible = true
+      view.group.renderOrder = 0
+      view.group.traverse((node) => {
+        if (!(node instanceof Mesh)) return
+        const materials = Array.isArray(node.material) ? node.material : [node.material]
+        for (const material of materials) material.depthTest = true
+      })
+    }
+  }
   window.addEventListener('landing-ambient', (event) => {
     landingAmbient.active = (event as CustomEvent<boolean>).detail
     landingAmbient.clock = 0
@@ -356,6 +372,7 @@ async function launch() {
     } else {
       landingRenderSize = false
       resize()
+      restoreOceanThreatLayers()
     }
   })
   window.addEventListener('resize', () => {
@@ -477,6 +494,7 @@ async function launch() {
     const old = vessel
     const nextVessel = new Vessel(next)
     nextVessel.relocate(old.position.x, old.position.z, old.heading, old.speed, ocean.sea)
+    nextVessel.damage = old.damage
     nextVessel.step(0.001, ocean.sea, { thrust: 0, turn: 0 })
     const wasActive = active === old
     const wasVisible = boat.group.visible
@@ -515,6 +533,7 @@ async function launch() {
       nextHeli.rotorAngle = old.rotorAngle
       nextHeli.tailAngle = old.tailAngle
     }
+    nextHeli.damage = old.damage
     scene.remove(copter.object)
     copter.dispose?.()
     disposeGroup(copter.object)
@@ -581,6 +600,7 @@ async function launch() {
   let fuelLowNotified = false
   let fuelEmptyNotified = false
   let summaryShown = false
+  let seaCriticalNotified = false
   // After the mission the craft flies itself home. Touching the controls hands
   // them back to the player for a few seconds before the autopilot resumes.
   let manualHold = 0
@@ -641,8 +661,11 @@ async function launch() {
     blockedHint = -99
     fireHeld = false
     vessel.relocate(base.x, base.z, 0, 0, ocean.sea)
+    vessel.damage = 0
     vessel.step(0.001, ocean.sea, { thrust: 0, turn: 0 })
     heli.deploy(base.x, base.z, 0, 0, ocean.sea, homeAltitude.hover)
+    heli.damage = 0
+    seaCriticalNotified = false
     active = craft === 'boat' ? vessel : heli
     camera.restart()
     spray.resetSurface()
@@ -766,7 +789,7 @@ async function launch() {
     if (!hud) return
     recordMissionStat({
       mode: 'sea',
-      outcome: stats.saved > 0 ? 'success' : 'failed',
+      outcome: !stats.destroyed && stats.saved > 0 ? 'success' : 'failed',
       durationSec: stats.seconds,
       saved: stats.saved,
       kills: stats.kills,
@@ -837,10 +860,6 @@ async function launch() {
         post.render(scene, camera.camera, dt)
         requestAnimationFrame(tick)
         return
-      }
-      if (!forest && !ambient && pterosaurView && spinosaurusView) {
-        pterosaurView.group.visible = false
-        spinosaurusView.group.visible = false
       }
       if (landVehicle && landView) {
         if (ambient) {
@@ -1320,7 +1339,22 @@ async function launch() {
             }
           }
           hud!.events(rescueEvents)
-          if (!summaryShown && rescueEvents.some((e) => e.type === 'home')) {
+          const craftDamage = active.damage
+          if (!summaryShown && craftDamage >= 0.75 && !seaCriticalNotified) {
+            seaCriticalNotified = true
+            notify('Integritas kritis · menjauh atau tekan Perbaikan untuk memulihkan kondisi', 3600)
+          }
+          if (!summaryShown && craftDamage >= 1) {
+            summaryShown = true
+            controls.setSuspended(true)
+            showSeaSummary({
+              saved: rescue.saved,
+              lost: rescue.lost,
+              seconds: missionTime,
+              kills,
+              destroyed: true,
+            })
+          } else if (!summaryShown && rescueEvents.some((e) => e.type === 'home')) {
             summaryShown = true
             controls.setSuspended(true)
             showSeaSummary({
@@ -1527,6 +1561,7 @@ async function launch() {
           heading: active.heading,
           altitude: craft === 'boat' ? 0 : Math.max(0, heli.altitude),
           fuel,
+          integrity: active.damage,
           throttle,
           maxSpeedKmh,
           threats: gatherMinimapThreats(),

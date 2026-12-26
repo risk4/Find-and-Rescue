@@ -23,6 +23,51 @@ test('Vehicle damage accumulates from attacks and is capped at 100 percent', () 
   assert.equal(vessel.damage, 0.4)
 })
 
+test('Deploying or replacing a craft does not silently repair battle damage', () => {
+  const heli = new Helicopter()
+  heli.deploy(0, 0, 0, 0, still, 18)
+  heli.hit(0.4)
+  heli.deploy(10, -5, 0.5, 8, still, 20)
+  assert.ok(Math.abs(heli.damage - 0.4) < 1e-9)
+})
+
+test('Battle damage progressively weakens helicopter speed, climb and yaw', () => {
+  const healthy = new Helicopter()
+  const damaged = new Helicopter()
+  healthy.deploy(0, 0, 0, 0, still, 18)
+  damaged.deploy(0, 0, 0, 0, still, 18)
+  damaged.hit(0.9)
+  for (let i = 0; i < 60 * 10; i++) {
+    healthy.step(1 / 60, still, { thrust: 1, turn: 1 })
+    damaged.step(1 / 60, still, { thrust: 1, turn: 1 })
+  }
+  assert.ok(damaged.speed < healthy.speed * 0.75, `damaged ${damaged.speed} vs ${healthy.speed}`)
+  assert.ok(damaged.speed > healthy.speed * 0.4)
+
+  const healthyTurn = new Helicopter()
+  const damagedTurn = new Helicopter()
+  healthyTurn.deploy(0, 0, 0, 0, still, 18)
+  damagedTurn.deploy(0, 0, 0, 0, still, 18)
+  damagedTurn.hit(0.9)
+  for (let i = 0; i < 60; i++) {
+    healthyTurn.step(1 / 60, still, { thrust: 1, turn: 1 })
+    damagedTurn.step(1 / 60, still, { thrust: 1, turn: 1 })
+  }
+  assert.ok(damagedTurn.yawRate < healthyTurn.yawRate * 0.9)
+  assert.ok(damagedTurn.heading < healthyTurn.heading * 0.9)
+
+  const healthyClimb = new Helicopter()
+  const damagedClimb = new Helicopter()
+  healthyClimb.deploy(0, 0, 0, 0, still, 18)
+  damagedClimb.deploy(0, 0, 0, 0, still, 18)
+  damagedClimb.hit(0.9)
+  for (let i = 0; i < 60 * 5; i++) {
+    healthyClimb.step(1 / 60, still, { thrust: 0, turn: 0, climb: 1 })
+    damagedClimb.step(1 / 60, still, { thrust: 0, turn: 0, climb: 1 })
+  }
+  assert.ok(damagedClimb.altitude < healthyClimb.altitude * 0.8)
+})
+
 test('With no input the helicopter hovers: altitude and position hold', () => {
   const heli = new Helicopter()
   heli.deploy(0, 0, 0, 0, still, 18)

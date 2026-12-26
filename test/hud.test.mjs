@@ -5,7 +5,9 @@ import {
   canRestoreFocus,
   formatSeaElevation,
   formatSeaFuel,
+  formatSeaIntegrity,
   formatSeaSpeed,
+  seaIntegrityLevel,
   seaThreatBanner,
 } from '../src/rescue/hud.ts'
 import { LiveAnnouncer } from '../src/rescue/live-region.ts'
@@ -93,6 +95,17 @@ test('Sea HUD formatters and threat banner render Indonesian cockpit readouts', 
   assert.equal(formatSeaFuel(0.846), '85%')
   assert.equal(formatSeaFuel(-0.2), '0%')
   assert.equal(formatSeaFuel(1.4), '100%')
+  assert.equal(formatSeaIntegrity(0), '100%')
+  assert.equal(formatSeaIntegrity(0.25), '75%')
+  assert.equal(formatSeaIntegrity(0.7), '30%')
+  assert.equal(formatSeaIntegrity(1), '0%')
+  assert.equal(formatSeaIntegrity(Number.NaN), '100%')
+  assert.equal(seaIntegrityLevel(0), 'ok')
+  assert.equal(seaIntegrityLevel(0.39), 'ok')
+  assert.equal(seaIntegrityLevel(0.4), 'warn')
+  assert.equal(seaIntegrityLevel(0.69), 'warn')
+  assert.equal(seaIntegrityLevel(0.7), 'danger')
+  assert.equal(seaIntegrityLevel(1), 'danger')
 
   assert.deepEqual(seaThreatBanner({ sharks: 0, pterosaurs: 0, spinosaurus: 0, eels: 0 }, 0), {
     visible: false,
@@ -123,6 +136,9 @@ test('Sea shell includes the redesigned HUD panels while keeping forest HUD isol
     'id="hud-elevation"',
     'id="hud-speed"',
     'id="hud-fuel"',
+    'id="hud-integrity"',
+    'id="hud-integrity-bar"',
+    'Integritas',
     'Kronologi Misi',
     'id="hud-mission-count"',
     'id="hud-pause"',

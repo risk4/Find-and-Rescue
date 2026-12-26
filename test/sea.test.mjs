@@ -146,6 +146,19 @@ test('Throttle, drag, reversal and rudder sign', () => {
   assert.ok(left.heading < h)
 })
 
+test('Repeated predator damage progressively weakens boat propulsion and steering', () => {
+  const healthy = new Vessel()
+  const damaged = new Vessel()
+  damaged.hit(0.9)
+  for (let i = 0; i < 60 * 10; i++) {
+    healthy.step(1 / 60, levelSea, { thrust: 1, turn: 1 })
+    damaged.step(1 / 60, levelSea, { thrust: 1, turn: 1 })
+  }
+  assert.ok(damaged.speed < healthy.speed * 0.75, `damaged ${damaged.speed} vs ${healthy.speed}`)
+  assert.ok(damaged.speed > healthy.speed * 0.35)
+  assert.ok(damaged.heading < healthy.heading * 0.9)
+})
+
 test('Heave and roll settle at different angles on the same ramp', () => {
   const boat = new Vessel()
   const sea = { height: (x, z) => 0.39 * x - 0.12 * z }

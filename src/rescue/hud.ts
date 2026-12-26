@@ -34,9 +34,9 @@ const help: Record<CraftKind, HelpCopy> = {
     armed:
       'Model tempur <b>RB-S III</b>: tahan <b>Q</b> atau tombol <b>Tembak</b> untuk menembak senapan mesin ke arah haluan. Tembak otomatis (tombol <b>V</b> atau Setelan) membidik hiu, pterosaurus, dan spinosaurus yang mengancam serta meluncurkan torpedo anti-kapal selam ke sasaran bawah laut; menahan Q tetap menembak manual.',
     threats:
-      '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> menukik ke korban atau kendaraan, <b>Spinosaurus</b> menyerang korban atau perahu, dan <b>Belut raksasa</b> menyerang kendaraan saja. Ancaman bisa bertambah jika misi berlarut; mode kesulitan dapat diubah lewat Setelan. Tembak dari model tempur atau dekati korban agar hiu mundur.',
+      '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> menukik ke korban atau kendaraan, <b>Spinosaurus</b> menyerang korban atau perahu, dan <b>Belut raksasa</b> menyerang kendaraan saja. Ancaman bisa bertambah jika misi berlarut; mode kesulitan dapat diubah lewat Setelan. Serangan berulang menurunkan integritas kendaraan; tekan Perbaikan untuk memulihkannya. Tembak dari model tempur atau dekati korban agar hiu mundur.',
     threatsUnarmed:
-      '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> menukik ke korban atau kendaraan, <b>Spinosaurus</b> menyerang korban atau perahu, dan <b>Belut raksasa</b> menyerang kendaraan saja. Ancaman bisa bertambah jika misi berlarut; mode kesulitan dapat diubah lewat Setelan. Andalkan kecepatan dan kelincahan; dekati korban agar hiu mundur.',
+      '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> menukik ke korban atau kendaraan, <b>Spinosaurus</b> menyerang korban atau perahu, dan <b>Belut raksasa</b> menyerang kendaraan saja. Ancaman bisa bertambah jika misi berlarut; mode kesulitan dapat diubah lewat Setelan. Serangan berulang menurunkan integritas kendaraan; tekan Perbaikan untuk memulihkannya. Andalkan kecepatan dan kelincahan; dekati korban agar hiu mundur.',
   },
   helicopter: {
     controls: [
@@ -48,9 +48,9 @@ const help: Record<CraftKind, HelpCopy> = {
     armed:
       'Model tempur <b>MH-60R/CG</b>, <b>Apache</b>, dan <b>Ka-52</b>: tahan <b>Q</b> atau tombol <b>Tembak</b> untuk menembak senapan mesin ke arah haluan. Tembak otomatis (tombol <b>V</b> atau Setelan) membidik hiu, pterosaurus, dan spinosaurus yang mengancam serta meluncurkan torpedo anti-kapal selam ke sasaran bawah laut; menahan Q tetap menembak manual.',
     threats:
-      '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> menukik ke korban atau helikopter, <b>Spinosaurus</b> menyerang korban atau perahu, dan <b>Belut raksasa</b> menyerang kendaraan saja. Ancaman bertambah jika misi berlarut; pilih tingkat kesulitan di Setelan. Tembak dari model tempur atau dekati korban agar hiu mundur.',
+      '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> menukik ke korban atau helikopter, <b>Spinosaurus</b> menyerang korban atau perahu, dan <b>Belut raksasa</b> menyerang kendaraan saja. Ancaman bertambah jika misi berlarut; pilih tingkat kesulitan di Setelan. Serangan berulang menurunkan integritas kendaraan; tekan Perbaikan untuk memulihkannya. Tembak dari model tempur atau dekati korban agar hiu mundur.',
     threatsUnarmed:
-      '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> menukik ke korban atau helikopter, <b>Spinosaurus</b> menyerang korban atau perahu, dan <b>Belut raksasa</b> menyerang kendaraan saja. Ancaman bertambah jika misi berlarut; pilih tingkat kesulitan di Setelan. Andalkan kecepatan dan manuver; dekati korban agar hiu mundur.',
+      '<b>Hiu</b> mengitari korban, <b>Pterosaurus</b> menukik ke korban atau helikopter, <b>Spinosaurus</b> menyerang korban atau perahu, dan <b>Belut raksasa</b> menyerang kendaraan saja. Ancaman bertambah jika misi berlarut; pilih tingkat kesulitan di Setelan. Serangan berulang menurunkan integritas kendaraan; tekan Perbaikan untuk memulihkannya. Andalkan kecepatan dan manuver; dekati korban agar hiu mundur.',
   },
 }
 
@@ -75,6 +75,8 @@ export interface MissionSummary {
   lost: number
   seconds: number
   kills: number
+  /** The active craft was destroyed by repeated predator attacks. */
+  destroyed?: boolean
 }
 
 export interface HudActions {
@@ -111,6 +113,8 @@ export interface HudTelemetry {
   heading: number
   altitude: number
   fuel: number
+  /** Hull damage fraction: 0 is pristine, 1 is destroyed. */
+  integrity: number
   throttle: number
   maxSpeedKmh: number
   threats: readonly { x: number; z: number }[]
@@ -129,6 +133,20 @@ export function formatSeaElevation(meters: number) {
 export function formatSeaFuel(fuel: number) {
   const safe = Number.isFinite(fuel) ? Math.max(0, Math.min(1, fuel)) : 0
   return `${Math.round(safe * 100)}%`
+}
+
+function seaIntegrityPercent(damage: number) {
+  const safe = Number.isFinite(damage) ? Math.max(0, Math.min(1, damage)) : 0
+  return Math.round((1 - safe) * 100)
+}
+
+export function formatSeaIntegrity(damage: number) {
+  return `${seaIntegrityPercent(damage)}%`
+}
+
+export function seaIntegrityLevel(damage: number): 'ok' | 'warn' | 'danger' {
+  const percent = seaIntegrityPercent(damage)
+  return percent > 60 ? 'ok' : percent > 30 ? 'warn' : 'danger'
 }
 
 export interface SeaThreatBanner {
@@ -210,6 +228,8 @@ export class Hud {
   private readonly elevation = el('hud-elevation')
   private readonly fuel = el('hud-fuel')
   private readonly fuelBar = el('hud-fuel-bar')
+  private readonly integrity = el('hud-integrity')
+  private readonly integrityBar = el('hud-integrity-bar')
   private readonly missionCount = el('hud-mission-count')
   private readonly saved = el('hud-saved')
   private readonly threat = el('hud-threat')
@@ -497,23 +517,34 @@ export class Hud {
   /** Show the end-of-mission summary once every survivor is handled and the craft is home. */
   showSummary(stats: MissionSummary) {
     if (!this.panel.hidden) this.toggleHelp(false)
-    const title =
-      stats.lost === 0
+    const title = stats.destroyed
+      ? 'Kendaraan tidak dapat melanjutkan'
+      : stats.lost === 0
         ? 'Semua korban selamat'
         : stats.saved === 0
           ? 'Misi belum berhasil'
           : 'Misi selesai'
-    const outcome = stats.lost === 0 ? 'success' : stats.saved === 0 ? 'failed' : 'mixed'
+    const outcome = stats.destroyed
+      ? 'failed'
+      : stats.lost === 0
+        ? 'success'
+        : stats.saved === 0
+          ? 'failed'
+          : 'mixed'
     this.summary.dataset.outcome = outcome
     this.summaryTitle.textContent = title
-    this.summaryText.textContent =
-      `Kendaraan sudah kembali ke pangkalan. ${stats.saved} dari ${total} korban berhasil diselamatkan dan ${stats.lost} korban hilang.`
+    this.summaryText.textContent = stats.destroyed
+      ? `Kendaraan hancur setelah terus diserang ancaman laut. ${stats.saved} dari ${total} korban berhasil diselamatkan dan ${stats.lost} korban hilang.`
+      : `Kendaraan sudah kembali ke pangkalan. ${stats.saved} dari ${total} korban berhasil diselamatkan dan ${stats.lost} korban hilang.`
     this.summarySaved.textContent = `${stats.saved}/${total}`
     this.summaryLost.textContent = String(stats.lost)
     this.summaryTime.textContent = formatMissionTime(stats.seconds)
     this.summaryKills.textContent = String(stats.kills)
-    this.summaryVerdict.textContent =
-      stats.lost === 0
+    this.summaryVerdict.textContent = stats.destroyed
+      ? this.armed
+        ? 'Kendaraan hancur sebelum misi selesai. Coba lagi, tembak ancaman lebih awal, dan tekan Perbaikan untuk memulihkan kondisi.'
+        : 'Kendaraan hancur sebelum misi selesai. Coba lagi, jauhi ancaman, dan tekan Perbaikan untuk memulihkan kondisi.'
+      : stats.lost === 0
         ? 'Semua korban aman. Laut kembali tenang untuk misi berikutnya.'
         : stats.saved === 0
           ? this.armed
@@ -879,6 +910,13 @@ export class Hud {
     this.fuel.textContent = formatSeaFuel(fuel)
     this.fuel.dataset.low = String(fuel < 0.25)
     this.fuelBar.style.width = `${Math.round(Math.max(0, Math.min(1, fuel)) * 100)}%`
+    const integrity = telemetry?.integrity ?? 0
+    const integrityText = formatSeaIntegrity(integrity)
+    const integrityLevel = seaIntegrityLevel(integrity)
+    this.integrity.textContent = integrityText
+    this.integrity.dataset.level = integrityLevel
+    this.integrityBar.style.width = integrityText
+    this.integrityBar.dataset.level = integrityLevel
 
     const throttle = Math.max(-1, Math.min(1, telemetry?.throttle ?? 0))
     this.throttle.dataset.gear = throttle > 0.08 ? 'F' : throttle < -0.08 ? 'R' : 'N'

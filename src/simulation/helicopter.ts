@@ -76,7 +76,6 @@ export class Helicopter {
     this.speed = clamp(speed, -spec.reverse, spec.cruise)
     this.yawRate = this.rudder = this.pitch = this.roll = this.heaveVelocity = 0
     this.damageRoll = this.damagePitch = 0
-    this.damage = 0
     this.waveCarrierVelocity = 0
     this.carrier = sea.rogue?.height(x, z) ?? 0
     this.floor = water
@@ -129,16 +128,22 @@ export class Helicopter {
     const t = this.clock
     const storm = sea.surge ?? 0
 
-    // Forward flight and yaw.
+    // Forward flight and yaw. Battle damage weakens lift and control.
+    const health = 1 - 0.45 * this.damage
     const thrust = control.thrust
-    const goal = thrust >= 0 ? thrust * spec.cruise : thrust * spec.reverse
+    const goal = (thrust >= 0 ? thrust * spec.cruise : thrust * spec.reverse) * health
     const before = this.speed
     const rate = thrust === 0 ? spec.coastRate : Math.abs(goal) > Math.abs(this.speed) ? spec.accelRate : spec.decelRate
     this.speed = damp(this.speed, goal, rate, dt)
     const accel = dt > 0 ? (this.speed - before) / dt : 0
     this.rudder = damp(this.rudder, control.turn, 4, dt)
     const fast = smooth(4, spec.fastPoint, Math.abs(this.speed))
-    this.yawRate = damp(this.yawRate, this.rudder * (spec.yawSlow - spec.yawFastReduction * fast), 2.4, dt)
+    this.yawRate = damp(
+      this.yawRate,
+      this.rudder * (spec.yawSlow - spec.yawFastReduction * fast) * (0.55 + 0.45 * health),
+      2.4,
+      dt,
+    )
     this.heading += this.yawRate * dt
     const sn = Math.sin(this.heading),
       cs = Math.cos(this.heading)
@@ -150,7 +155,7 @@ export class Helicopter {
 
     // Climb, with a floor that follows the crests around the rotor disc.
     const climb = control.climb ?? 0
-    const climbGoal = climb >= 0 ? climb * spec.climb : climb * spec.sink
+    const climbGoal = (climb >= 0 ? climb * spec.climb : climb * spec.sink) * health
     const settle = Math.abs(climbGoal) < Math.abs(this.heaveVelocity) ? spec.climbSettleRate : spec.climbRiseRate
     this.heaveVelocity = damp(this.heaveVelocity, climbGoal, settle, dt)
     p.y += (this.heaveVelocity + 0.35 * gust(t, 7)) * dt

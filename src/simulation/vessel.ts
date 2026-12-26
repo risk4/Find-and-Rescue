@@ -95,7 +95,9 @@ export class Vessel {
     const command = this.autoCruise ? spec.autoCruise : control.thrust
     this.throttle = damp(this.throttle, command, command < this.throttle ? spec.throttleFall : spec.throttleRise, dt)
     this.rudder = damp(this.rudder, control.turn, spec.rudderRate, dt)
-    const throttleForce = this.throttle * (this.throttle < 0 ? spec.thrustReverse : spec.thrustForward)
+    const health = 1 - 0.45 * this.damage
+    const throttleForce =
+      this.throttle * (this.throttle < 0 ? spec.thrustReverse : spec.thrustForward) * health
     // Running head-on into a wall of water spends forward momentum.
     const entryDrag =
       this.speed > 0 ? 0.47 * smooth(0.18, 0.48, this.pitch) + this.impact * 0.24 * this.bowContact : 0
@@ -110,7 +112,11 @@ export class Vessel {
     const steer = clamp(Math.abs(pace) / spec.steerSpan, spec.steerMin, spec.steerMax)
     this.yawRate = damp(
       this.yawRate,
-      this.rudder * steer * spec.yawGain * (pace < spec.reverseTurnPace ? -1 : 1),
+      this.rudder *
+        steer *
+        spec.yawGain *
+        (0.55 + 0.45 * health) *
+        (pace < spec.reverseTurnPace ? -1 : 1),
       2.6,
       dt,
     )

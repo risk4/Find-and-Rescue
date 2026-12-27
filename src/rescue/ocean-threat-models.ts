@@ -67,7 +67,7 @@ class SpecGlossMaterialPlugin implements GLTFLoaderPlugin {
 // The sea scene renders with custom shader lighting and no Three.js lights, so
 // imported PBR materials turn into black silhouettes. Use their diffuse maps
 // as unlit textured materials instead.
-function useUnlitAssetMaterials(root: Object3D) {
+export function useUnlitAssetMaterials(root: Object3D) {
   const converted = new Map<Material, MeshBasicMaterial>()
   const usedTextures = new Set<Texture>()
   const allTextures = new Set<Texture>()

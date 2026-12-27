@@ -1,6 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { Box3, BoxGeometry, Mesh, Object3D, Vector3 } from 'three'
 import { Torpedoes } from '../src/simulation/torpedoes.ts'
+import { TorpedoView, orientTorpedo } from '../src/render/torpedoes.ts'
 
 const target = { kind: 'shark', id: 2, x: 620, y: 0, z: 0, radius: 2 }
 const threat = { kind: 'shark', id: 2, state: 'circle', x: 620, y: 0, z: 0, heading: Math.PI / 2, speed: 8, vx: 0, vy: 0, vz: 8 }
@@ -32,4 +35,35 @@ test('torpedo declines unreachable intercepts and only targets underwater predat
   assert.equal(torpedoes.shots.length, 0)
   assert.equal(torpedoes.update(0.1, { x: 0, y: 0, z: 0 }, [{ ...threat, kind: 'pterosaur' }], [{ ...target, kind: 'pterosaur' }]), false)
   assert.equal(torpedoes.update(0.1, { x: 0, y: 0, z: 0 }, [{ ...threat, kind: 'eel' }], [{ ...target, kind: 'eel' }]), true)
+})
+
+test('Torpedo renderer loads the supplied MK XII GLB and aligns it with flight direction', () => {
+  const source = readFileSync(new URL('../src/render/torpedoes.ts', import.meta.url), 'utf8')
+  assert.match(source, /models\/others\/mkxii_torpedo\.glb/)
+  assert.ok(
+    existsSync(new URL('../models/others/mkxii_torpedo.glb', import.meta.url)),
+    'models/others/mkxii_torpedo.glb exists',
+  )
+
+  const model = new Object3D()
+  const body = new Mesh(new BoxGeometry(5, 0.44, 0.44))
+  model.add(body)
+  const nose = new Object3D()
+  nose.position.x = 2.5
+  model.add(nose)
+  const oriented = orientTorpedo(model)
+  oriented.updateMatrixWorld(true)
+  const size = new Box3().setFromObject(oriented).getSize(new Vector3())
+  assert.ok(Math.abs(size.z - 4.5) < 1e-6, `length ${size.z}`)
+  assert.ok(Math.abs(size.x - 0.396) < 1e-6, `diameter ${size.x}`)
+  const noseWorld = nose.getWorldPosition(new Vector3())
+  assert.ok(noseWorld.z > 0, 'the +X nose points along +Z')
+
+  const view = new TorpedoView()
+  view.update([{ x: 1, y: 2, z: 3, vx: 0, vy: 0, vz: 1 }])
+  const marker = view.group.children[0]
+  assert.ok(marker)
+  assert.ok(Math.abs(marker.position.z - 3) < 1e-6)
+  view.update([])
+  assert.equal(marker.visible, false)
 })

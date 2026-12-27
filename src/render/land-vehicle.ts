@@ -11,8 +11,10 @@ import {
   MeshPhysicalMaterial,
   MeshStandardMaterial,
   Object3D,
+  type Material,
   SphereGeometry,
   SpotLight,
+  Texture,
   TorusGeometry,
   Vector3,
 } from 'three'
@@ -32,6 +34,25 @@ const palette: Record<LandVehicleModel, number> = {
 }
 
 type Materials = ReturnType<typeof makeMaterials>
+
+function disposeImportedScene(root: Object3D) {
+  const geometries = new Set<BufferGeometry>()
+  const materials = new Set<Material>()
+  const textures = new Set<Texture>()
+  root.traverse((node) => {
+    if (!(node instanceof Mesh)) return
+    geometries.add(node.geometry)
+    for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+      materials.add(material)
+      for (const value of Object.values(material)) {
+        if (value instanceof Texture) textures.add(value)
+      }
+    }
+  })
+  for (const geometry of geometries) geometry.dispose()
+  for (const material of materials) material.dispose()
+  for (const texture of textures) texture.dispose()
+}
 
 function makeMaterials(paintColor: number, finish: 'auto' | 'armor') {
   const base = new Color(paintColor)
@@ -791,6 +812,10 @@ export function makeLandVehicle(model: LandVehicleModel) {
     ? new GLTFLoader()
         .loadAsync(new URL(`models/vehicles/${assetName}`, document.baseURI).href)
         .then(({ scene: loaded }) => {
+          if (group.userData.disposed) {
+            disposeImportedScene(loaded)
+            return
+          }
           const targetLength = model === 'humvee' ? 5.2 : model === 'lynx-kf41' ? 7.4 : 6.5
           // Sketchfab GLBs contain their axis conversion, but these tracked models
           // face +Z while the simulation's vehicle nose is -Z. Turn only those around.

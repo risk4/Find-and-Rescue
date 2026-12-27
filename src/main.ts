@@ -55,7 +55,8 @@ import {
   forestThreatSpecs,
 } from './simulation/forest-threats.ts'
 import { Torpedoes } from './simulation/torpedoes.ts'
-import { groundHeight, surfaceDrag, surfaceGrip, trailCenterX } from './simulation/terrain.ts'
+import { groundHeight, surfaceDrag, surfaceGrip } from './simulation/terrain.ts'
+import { crossesHighwayBarrier, highwayBarrierZ } from './simulation/highway-boundary.ts'
 import { loadMaps, placeHelicopterLights, placeLights, worldUniforms } from './render/world.ts'
 import { Chase } from './simulation/camera.ts'
 import {
@@ -476,6 +477,7 @@ async function launch() {
   } else if (landVehicle) resetForestGun()
 
   function disposeGroup(root: Group) {
+    root.userData.disposed = true
     const geometries = new Set<BufferGeometry>()
     const materials = new Set<Material>()
     root.traverse((node) => {
@@ -566,13 +568,14 @@ async function launch() {
     replacement.velocity.copy(old.velocity)
     landVehicle = replacement
     camera.setCraft('land-vehicle', landVehicle.model)
-    landView = makeLandVehicle(next)
-    landView.setHeadlights((1.6 - (forestWeather?.current.sun ?? 2.3)) / 1.3)
-    prepareLandView(landView)
-    landView.group.visible = !camera.isPov
-    scene.add(landView.group)
-    void landView.modelReady.then(() => {
-      if (landView) prepareLandView(landView)
+    const nextView = makeLandVehicle(next)
+    landView = nextView
+    nextView.setHeadlights((1.6 - (forestWeather?.current.sun ?? 2.3)) / 1.3)
+    prepareLandView(nextView)
+    nextView.group.visible = !camera.isPov
+    scene.add(nextView.group)
+    void nextView.modelReady.then(() => {
+      if (landView === nextView && !nextView.group.userData.disposed) prepareLandView(nextView)
     })
     mudSpray?.clear()
     resetForestGun()
@@ -691,13 +694,14 @@ async function launch() {
     replacement.place(0, 0, 0)
     landVehicle = replacement
     camera.setCraft('land-vehicle', landVehicle.model)
-    landView = makeLandVehicle(model)
-    landView.setHeadlights((1.6 - (forestWeather?.current.sun ?? 2.3)) / 1.3)
-    prepareLandView(landView)
-    landView.group.visible = !camera.isPov
-    scene.add(landView.group)
-    void landView.modelReady.then(() => {
-      if (landView) prepareLandView(landView)
+    const nextView = makeLandVehicle(model)
+    landView = nextView
+    nextView.setHeadlights((1.6 - (forestWeather?.current.sun ?? 2.3)) / 1.3)
+    prepareLandView(nextView)
+    nextView.group.visible = !camera.isPov
+    scene.add(nextView.group)
+    void nextView.modelReady.then(() => {
+      if (landView === nextView && !nextView.group.userData.disposed) prepareLandView(nextView)
     })
     forestThreats.reset(difficultySettings[controls.difficulty].predatorDamage)
     forestThreatView.clear()
@@ -941,6 +945,8 @@ async function launch() {
           }
           let forestInput = controls.sample()
           if (fuel === 0) forestInput = { ...forestInput, thrust: forestInput.thrust * 0.35 }
+          const startX = landVehicle.position.x
+          const startZ = landVehicle.position.z
           landVehicle.step(dt, forestInput, forestGround)
           let limited = false
           if (Math.abs(landVehicle.position.x) > forestBounds.x) {
@@ -951,10 +957,13 @@ async function launch() {
             landVehicle.position.z = Math.sign(landVehicle.position.z) * forestBounds.z
             limited = true
           }
-          // The collapsed highway bridge is a real boundary, not just scenery.
-          if (Math.abs(landVehicle.position.x - trailCenterX(landVehicle.position.z)) < 9 && Math.abs(landVehicle.position.z) > 1925) {
-            landVehicle.position.z = Math.sign(landVehicle.position.z) * 1925
+          // Sweep the whole movement segment so a fast vehicle cannot tunnel through
+          // the collapsed bridge between frames.
+          if (crossesHighwayBarrier(startX, startZ, landVehicle.position.x, landVehicle.position.z)) {
+            const sign = Math.sign(landVehicle.position.z - startZ) || Math.sign(landVehicle.position.z)
+            landVehicle.position.z = sign * (highwayBarrierZ - 0.5)
             landVehicle.speed = 0
+            landVehicle.velocity.set(0, 0, 0)
             limited = true
           }
           if (limited) {

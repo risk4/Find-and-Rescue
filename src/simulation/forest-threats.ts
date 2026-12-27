@@ -124,7 +124,7 @@ export interface ForestThreatEvent {
 }
 
 export const forestBounds = { x: 2000, z: 2000 }
-export const forestMissionSeconds = 120
+export const forestMissionSeconds = 300
 export const maxForestThreats = 18
 
 // Each wave introduces more of the forest roster while remaining survivable on foot.

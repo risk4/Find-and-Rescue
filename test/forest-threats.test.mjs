@@ -39,7 +39,7 @@ test('Forest threat catalog covers wolves, bears, tigers, zombies and a mythic g
   assert.equal(waveComposition(1).length, 4)
   assert.ok(waveComposition(4).includes('giant'))
   assert.deepEqual(waveComposition(7), waveComposition(1), 'waves cycle')
-  assert.equal(forestMissionSeconds, 120)
+  assert.equal(forestMissionSeconds, 300)
   assert.ok(maxForestThreats >= 12 && forestBounds.x > 0 && forestBounds.z > 0)
 })
 

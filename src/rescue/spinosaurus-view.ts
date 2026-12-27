@@ -230,9 +230,14 @@ export function makeSpinosauruses(world: World, spinosauruses: Spinosauruses) {
   const views: View[] = spinosauruses.spinosauruses.map(makeView)
   const modelReady = loadOceanThreatModel('spinosaurus').then((model) => {
     if (!model) return
-    scaleOceanThreatModel(model, 13.5)
+    const modelScale = scaleOceanThreatModel(model, 13.5)
+    // The supplied model is authored in a standing pose. Sink the lower half
+    // so the sea surface cuts across the torso while the back, sail, neck and
+    // head stay visible as it swims.
+    const swimDepth = model.size.y * modelScale * 0.5
     for (const view of views) {
       const imported = cloneSkinned(model.root) as Group
+      imported.position.y = -swimDepth
       const mixer = model.clips.length ? new AnimationMixer(imported) : null
       const clip = model.clips.find((entry) => entry.name.toLowerCase().includes('armature')) ?? model.clips[0]
       if (mixer && clip) mixer.clipAction(clip).play()

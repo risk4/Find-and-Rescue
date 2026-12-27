@@ -1,4 +1,5 @@
 import type { CameraMode } from '../simulation/camera.ts'
+import { forestMissionSeconds } from '../simulation/forest-threats.ts'
 import { streamCenterX, terrainHeight, trailCenterX } from '../simulation/terrain.ts'
 
 export interface ForestHudAmmo {
@@ -71,14 +72,14 @@ export function formatForestFuel(fuel: number) {
   return `${Math.round(safe * 100)}%`
 }
 
-export function formatForestProgress(remaining: number, totalSeconds = 120) {
+export function formatForestProgress(remaining: number, totalSeconds = forestMissionSeconds) {
   const total = Math.max(1, totalSeconds)
   const elapsed = Math.max(0, Math.min(total, total - Math.max(0, remaining)))
   return `${Math.round((elapsed / total) * 100)}%`
 }
 
 const forestHelpHtml = [
-  '<p>Bertahanlah selama 2 menit di hutan. Gerombolan serigala, beruang, harimau Siberia, zombie, dan raksasa rimba mengejar kendaraan Anda dan menyerang dari jarak dekat. Kendaraan tempur dapat menembak mereka; Ford F-150 tidak bersenjata sehingga harus mengandalkan kecepatan dan jarak.</p>',
+  `<p>Bertahanlah selama ${forestMissionSeconds / 60} menit di hutan. Gerombolan serigala, beruang, harimau Siberia, zombie, dan raksasa rimba mengejar kendaraan Anda dan menyerang dari jarak dekat. Kendaraan tempur dapat menembak mereka; Ford F-150 tidak bersenjata sehingga harus mengandalkan kecepatan dan jarak.</p>`,
   '<h3>Kendali</h3>',
   '<ul>',
   '<li><b>W / S</b> Percepat / rem · <b>A / D</b> Kemudi</li>',
@@ -491,7 +492,7 @@ export class ForestHud {
 
     this.threats.textContent = String(state.threats)
     this.kills.textContent = String(state.kills)
-    this.progress.textContent = formatForestProgress(state.remaining, state.totalSeconds ?? 120)
+    this.progress.textContent = formatForestProgress(state.remaining, state.totalSeconds ?? forestMissionSeconds)
 
     const kmh = Math.round((Number.isFinite(state.speed ?? 0) ? Math.abs(state.speed ?? 0) : 0) * 3.6)
     this.speedoValue.textContent = String(kmh)

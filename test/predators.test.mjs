@@ -549,3 +549,20 @@ test('Pterosaur view banks into turns and beats its wings with flight state', ()
   assert.match(sim, /trimSpeed/)
   assert.match(sim, /cruiseSpeed/)
 })
+
+test('Ocean threat GLBs use unlit textured materials in the lightless sea scene', () => {
+  const models = readFileSync(new URL('../src/rescue/ocean-threat-models.ts', import.meta.url), 'utf8')
+  assert.match(models, /KHR_materials_pbrSpecularGlossiness/)
+  assert.match(models, /diffuseTexture/)
+  assert.match(models, /assignTexture\(materialParams, 'map'/)
+  assert.match(models, /useUnlitAssetMaterials\(scene\)/)
+  assert.match(models, /new MeshBasicMaterial\(/)
+  assert.match(models, /toneMapped: true/)
+})
+
+test('Imported Spinosaurus model swims with its lower half below the waterline', () => {
+  const view = readFileSync(new URL('../src/rescue/spinosaurus-view.ts', import.meta.url), 'utf8')
+  assert.match(view, /const modelScale = scaleOceanThreatModel\(model, 13\.5\)/)
+  assert.match(view, /const swimDepth = model\.size\.y \* modelScale \* 0\.5/)
+  assert.match(view, /imported\.position\.y = -swimDepth/)
+})

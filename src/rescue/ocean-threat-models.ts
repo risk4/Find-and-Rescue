@@ -1,12 +1,19 @@
 import {
   Box3,
+  Color,
   Group,
+  LinearSRGBColorSpace,
   Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  SRGBColorSpace,
   Vector3,
   type AnimationClip,
+  type Material,
   type Object3D,
+  type Texture,
 } from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader, type GLTFLoaderPlugin, type GLTFParser } from 'three/addons/loaders/GLTFLoader.js'
 
 export type OceanThreatAsset = 'spinosaurus' | 'pterosaurus'
 
@@ -18,14 +25,102 @@ export type OceanThreatModel = {
 
 const cache = new Map<OceanThreatAsset, Promise<OceanThreatModel | null>>()
 
+// Three.js no longer ships the legacy spec/gloss extension, but the supplied
+// pterosaur GLB still stores its diffuse texture there.
+class SpecGlossMaterialPlugin implements GLTFLoaderPlugin {
+  readonly name = 'KHR_materials_pbrSpecularGlossiness'
+  private readonly parser: GLTFParser
+
+  constructor(parser: GLTFParser) {
+    this.parser = parser
+  }
+
+  getMaterialType(materialIndex: number) {
+    const material = this.parser.json.materials?.[materialIndex]
+    return material?.extensions?.[this.name] ? MeshStandardMaterial : null
+  }
+
+  extendMaterialParams(materialIndex: number, materialParams: Record<string, unknown>) {
+    const material = this.parser.json.materials?.[materialIndex]
+    const extension = material?.extensions?.[this.name]
+    if (!extension) return Promise.resolve()
+    const diffuse = extension.diffuseFactor
+    if (Array.isArray(diffuse)) {
+      materialParams.color = new Color().setRGB(
+        diffuse[0],
+        diffuse[1],
+        diffuse[2],
+        LinearSRGBColorSpace,
+      )
+      materialParams.opacity = diffuse[3] ?? 1
+    }
+    const pending: Promise<unknown>[] = []
+    if (extension.diffuseTexture) {
+      pending.push(
+        this.parser.assignTexture(materialParams, 'map', extension.diffuseTexture, SRGBColorSpace),
+      )
+    }
+    return Promise.all(pending)
+  }
+}
+
+// The sea scene renders with custom shader lighting and no Three.js lights, so
+// imported PBR materials turn into black silhouettes. Use their diffuse maps
+// as unlit textured materials instead.
+function useUnlitAssetMaterials(root: Object3D) {
+  const converted = new Map<Material, MeshBasicMaterial>()
+  const usedTextures = new Set<Texture>()
+  const allTextures = new Set<Texture>()
+
+  const convert = (source: Material): MeshBasicMaterial => {
+    const existing = converted.get(source)
+    if (existing) return existing
+    const standard = source as MeshStandardMaterial
+    for (const value of Object.values(source as unknown as Record<string, unknown>)) {
+      if (value && typeof value === 'object' && 'isTexture' in value) {
+        allTextures.add(value as Texture)
+      }
+    }
+    const map = standard.map ?? null
+    if (map) usedTextures.add(map)
+    const basic = new MeshBasicMaterial({
+      name: source.name,
+      color: standard.color ? standard.color.clone() : 0xffffff,
+      map,
+      opacity: source.opacity,
+      transparent: source.transparent,
+      alphaTest: source.alphaTest,
+      side: source.side,
+      depthWrite: source.depthWrite,
+      toneMapped: true,
+    })
+    converted.set(source, basic)
+    return basic
+  }
+
+  root.traverse((node) => {
+    if (!(node instanceof Mesh)) return
+    node.material = Array.isArray(node.material)
+      ? node.material.map(convert)
+      : convert(node.material)
+  })
+  for (const source of converted.keys()) source.dispose()
+  for (const texture of allTextures) {
+    if (!usedTextures.has(texture)) texture.dispose()
+  }
+}
+
 function load(asset: OceanThreatAsset): Promise<OceanThreatModel | null> {
   const existing = cache.get(asset)
   if (existing) return existing
   if (typeof document === 'undefined') return Promise.resolve(null)
 
-  const request = new GLTFLoader()
+  const loader = new GLTFLoader()
+  loader.register((parser) => new SpecGlossMaterialPlugin(parser))
+  const request = loader
     .loadAsync(new URL(`models/ocean-threats/${asset}.glb`, document.baseURI).href)
     .then(({ scene, animations }) => {
+      useUnlitAssetMaterials(scene)
       scene.updateMatrixWorld(true)
       const bounds = new Box3().setFromObject(scene)
       const size = bounds.getSize(new Vector3())

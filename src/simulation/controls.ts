@@ -28,6 +28,8 @@ import {
 import { isLandVehicleModel, landVehicleSpecs, type LandVehicleModel } from './land-vehicle.ts'
 import { drawEnvironmentThumb } from '../landing/hero-art.ts'
 import { loadLandingStats } from '../landing/stats.ts'
+import { formatForestTime } from '../forest/hud.ts'
+import { forestMissionSeconds } from './forest-threats.ts'
 
 let messageTimer = 0
 export function notify(text: string, duration = 1800) {
@@ -408,7 +410,7 @@ export class Controls {
     const status = document.getElementById('environment-status')
     if (status) {
       status.textContent = this.forestMode
-        ? 'Mode hutan: kendarai kendaraan darat, hadapi ancaman hutan, dan bertahan 2 menit. Cuaca dan kendaraan dapat diganti kapan saja lewat Pengaturan.'
+        ? `Mode hutan: kendarai kendaraan darat, hadapi ancaman hutan, dan bertahan ${forestMissionSeconds / 60} menit. Cuaca dan kendaraan dapat diganti kapan saja lewat Pengaturan.`
         : 'Mode laut: selamatkan 5 korban yang hanyut dan kembali ke pangkalan. Cuaca dan kendaraan dapat diganti kapan saja lewat Pengaturan.'
     }
     const startTitle = document.getElementById('start-title')
@@ -481,7 +483,7 @@ export class Controls {
         if (!stats.records.length) {
           rankList.innerHTML = `
             <div class="landing-rank-row"><span>Belum ada catatan misi</span><strong>Mulai Sekarang</strong></div>
-            <div class="landing-rank-row"><span>Target Hutan</span><strong>Bertahan 02:00</strong></div>
+            <div class="landing-rank-row"><span>Target Hutan</span><strong>Bertahan ${formatForestTime(forestMissionSeconds)}</strong></div>
             <div class="landing-rank-row"><span>Target Lautan</span><strong>Selamatkan 5 Korban</strong></div>
           `
         } else {

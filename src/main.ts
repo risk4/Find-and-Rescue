@@ -1,4 +1,4 @@
-import { pickTarget, type AimEntity } from './rescue/autofire'
+import { pickTarget, SEA_ARC, type AimEntity } from './rescue/autofire'
 import {
   BufferGeometry,
   Mesh,
@@ -1416,6 +1416,7 @@ async function launch() {
                 heading: active.heading,
                 speed: gun.spec.speed,
                 range: gun.spec.range,
+                arc: SEA_ARC,
               },
               allThreats,
               allTargets,

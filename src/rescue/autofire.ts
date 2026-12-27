@@ -8,6 +8,11 @@ import type { Shark } from './sharks.ts'
 // Where a mounted gun can point, relative to the craft's heading.
 export const ARC = { azimuth: 2.1, depressed: -1.2, raised: 0.35 }
 
+// Sea craft have no rotating turret mesh, but their automatic weapon station
+// still engages threats from every bearing, including steep dives from above
+// and targets below a hovering helicopter.
+export const SEA_ARC = { azimuth: Math.PI, depressed: -1.45, raised: 1.25 }
+
 export interface Mount {
   /** Muzzle position in the world. */
   x: number

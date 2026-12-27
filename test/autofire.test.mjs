@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Vector3 } from 'three'
-import { ARC, isThreat, lead, pickTarget, sharkVelocity } from '../src/rescue/autofire.ts'
+import { ARC, SEA_ARC, isThreat, lead, pickTarget, sharkVelocity } from '../src/rescue/autofire.ts'
 import { Gun, stepTracers } from '../src/simulation/guns.ts'
 import { boatSpecs } from '../src/simulation/models.ts'
 
@@ -81,6 +81,52 @@ test('A threat behind the craft is reported as blocked, not fired on', () => {
   assert.equal(pick.fire, null)
   assert.equal(pick.blocked, true)
   assert.ok(ARC.azimuth < Math.PI)
+})
+
+test('Sea auto-fire engages threats from every bearing and steep elevation', () => {
+  const m = mount({ arc: SEA_ARC })
+  const behind = shark({ z: 120 })
+  const rear = pickTarget(m, [behind], [part(behind)])
+  assert.ok(rear.fire, 'a threat directly behind is engaged')
+  assert.equal(rear.blocked, false)
+
+  const ptero = {
+    kind: 'pterosaur',
+    id: 7,
+    state: 'dive',
+    x: 0,
+    y: 45,
+    z: -20,
+    heading: 0,
+    speed: 20,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+  }
+  const above = pickTarget(m, [ptero], [
+    { kind: 'pterosaur', id: 7, x: 0, y: 45, z: -20, radius: 1.5 },
+  ])
+  assert.ok(above.fire, 'a diving pterosaur above the boat is engaged')
+  assert.equal(pickTarget(mount(), [ptero], [
+    { kind: 'pterosaur', id: 7, x: 0, y: 45, z: -20, radius: 1.5 },
+  ]).fire, null, 'the narrow default mount stays restricted')
+
+  const eel = {
+    kind: 'eel',
+    id: 8,
+    state: 'attack',
+    x: 0,
+    z: -20,
+    heading: 0,
+    speed: 0,
+    vx: 0,
+    vz: 0,
+  }
+  const heliMount = mount({ y: 18, z: 0, arc: SEA_ARC })
+  const below = pickTarget(heliMount, [eel], [
+    { kind: 'eel', id: 8, x: 0, y: -22, z: -20, radius: 1 },
+  ])
+  assert.ok(below.fire, 'a threat below a hovering helicopter is engaged')
 })
 
 test('Gun fires along the commanded aim, not the fixed bore, and keeps its spread', () => {

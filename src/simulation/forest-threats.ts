@@ -125,22 +125,46 @@ export interface ForestThreatEvent {
 
 export const forestBounds = { x: 2000, z: 2000 }
 export const forestMissionSeconds = 300
-export const maxForestThreats = 18
+export const maxForestThreats = 24
+const maxWaveSize = 18
 
-// Each wave introduces more of the forest roster while remaining survivable on foot.
+// Each wave introduces more of the forest roster. Later waves keep growing
+// until maxWaveSize, adding reinforcements from the escalation cycle.
 const wavePatterns: ForestThreatKind[][] = [
   ['wolf', 'wolf', 'wolf', 'bear'],
   ['zombie', 'zombie', 'zombie', 'wolf', 'wolf'],
-  ['tiger', 'tiger', 'wolf', 'wolf', 'zombie'],
-  ['giant', 'bear', 'wolf', 'wolf', 'zombie', 'zombie'],
-  ['tiger', 'bear', 'bear', 'wolf', 'wolf', 'zombie', 'zombie'],
-  ['giant', 'tiger', 'wolf', 'wolf', 'wolf', 'zombie', 'zombie', 'zombie'],
+  ['tiger', 'tiger', 'wolf', 'wolf', 'zombie', 'bear'],
+  ['giant', 'bear', 'tiger', 'wolf', 'wolf', 'zombie', 'zombie'],
+  ['tiger', 'bear', 'bear', 'wolf', 'wolf', 'wolf', 'zombie', 'zombie'],
+  ['giant', 'tiger', 'bear', 'wolf', 'wolf', 'wolf', 'zombie', 'zombie', 'zombie'],
 ]
+
+const escalationCycle: ForestThreatKind[] = ['wolf', 'zombie', 'tiger', 'bear', 'zombie', 'wolf', 'giant', 'tiger']
+
+/** Largest number of threats allowed to share the forest at mission time t. */
+export function forestThreatCap(elapsedSeconds: number) {
+  const progress = clamp(elapsedSeconds / forestMissionSeconds, 0, 1)
+  return Math.round(8 + (maxForestThreats - 8) * progress)
+}
+
+/** Seconds between waves; intervals shrink as the mission goes on. */
+export function forestWaveInterval(elapsedSeconds: number) {
+  const progress = clamp(elapsedSeconds / forestMissionSeconds, 0, 1)
+  return Math.max(8, 24 - 16 * progress)
+}
 
 const wrapAngle = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
 
 export function waveComposition(wave: number): ForestThreatKind[] {
-  return [...wavePatterns[Math.max(0, wave - 1) % wavePatterns.length]]
+  const index = Math.max(1, Math.floor(wave)) - 1
+  if (index < wavePatterns.length) return [...wavePatterns[index]]
+  const pattern = wavePatterns[index % wavePatterns.length]
+  const target = Math.min(maxWaveSize, wavePatterns[wavePatterns.length - 1].length + (index + 1 - wavePatterns.length))
+  const composition = [...pattern]
+  for (let i = 0; composition.length < target; i++) {
+    composition.push(escalationCycle[(index + i) % escalationCycle.length])
+  }
+  return composition
 }
 
 /** Deterministic forest predator simulation: waves, packs, pursuit and melee attacks. */
@@ -148,6 +172,7 @@ export class ForestThreats {
   readonly list: ForestThreat[] = []
   kills = 0
   wave = 0
+  elapsed = 0
   nextWave = 2.5
   private nextId = 1
   private readonly seed: number
@@ -192,6 +217,7 @@ export class ForestThreats {
     this.list.length = 0
     this.kills = 0
     this.wave = 0
+    this.elapsed = 0
     this.nextWave = 2.5
     this.nextId = 1
     this.rng = randomStream(this.seed)
@@ -221,11 +247,13 @@ export class ForestThreats {
   update(dt: number, player: { x: number; z: number }): ForestThreatEvent[] {
     const events: ForestThreatEvent[] = []
     if (!(dt > 0)) return events
+    this.elapsed += dt
     this.nextWave -= dt
     if (this.nextWave <= 0) {
-      if (this.list.length < maxForestThreats) {
+      const cap = forestThreatCap(this.elapsed)
+      if (this.list.length < cap) {
         this.wave++
-        const spawned = this.spawnWave(player, this.wave)
+        const spawned = this.spawnWave(player, this.wave, cap)
         events.push({
           type: 'wave',
           wave: this.wave,
@@ -234,7 +262,7 @@ export class ForestThreats {
           y: 0,
           z: player.z,
         })
-        this.nextWave = Math.max(17, 29 - this.wave * 1.5)
+        this.nextWave = forestWaveInterval(this.elapsed)
       } else {
         this.nextWave = 4
       }
@@ -330,10 +358,10 @@ export class ForestThreats {
     }
   }
 
-  private spawnWave(player: { x: number; z: number }, wave: number) {
+  private spawnWave(player: { x: number; z: number }, wave: number, cap: number) {
     const pattern = waveComposition(wave)
     const spawned: ForestThreat[] = []
-    const room = maxForestThreats - this.list.length
+    const room = Math.min(cap, maxForestThreats) - this.list.length
     let placed = 0
     let lastKind: ForestThreatKind | null = null
     let anchor = { x: player.x, z: player.z }

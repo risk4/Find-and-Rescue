@@ -6,8 +6,10 @@ import {
   ForestThreats,
   forestBounds,
   forestMissionSeconds,
+  forestThreatCap,
   forestThreatKinds,
   forestThreatSpecs,
+  forestWaveInterval,
   maxForestThreats,
   waveComposition,
 } from '../src/simulation/forest-threats.ts'
@@ -36,11 +38,39 @@ test('Forest threat catalog covers wolves, bears, tigers, zombies and a mythic g
   }
   assert.ok(forestThreatSpecs.giant.health > forestThreatSpecs.bear.health)
   assert.ok(forestThreatSpecs.tiger.speed > forestThreatSpecs.zombie.speed)
-  assert.equal(waveComposition(1).length, 4)
+  const openingSizes = [1, 2, 3, 4, 5, 6].map((wave) => waveComposition(wave).length)
+  assert.deepEqual(openingSizes, [4, 5, 6, 7, 8, 9])
   assert.ok(waveComposition(4).includes('giant'))
-  assert.deepEqual(waveComposition(7), waveComposition(1), 'waves cycle')
+  let previousSize = 0
+  for (let wave = 1; wave <= 15; wave++) {
+    const size = waveComposition(wave).length
+    assert.ok(size > previousSize, `wave ${wave} should bring more threats than the previous wave`)
+    previousSize = size
+  }
+  assert.equal(waveComposition(15).length, 18)
+  assert.equal(waveComposition(20).length, 18, 'late waves stay within the per-wave cap')
   assert.equal(forestMissionSeconds, 300)
-  assert.ok(maxForestThreats >= 12 && forestBounds.x > 0 && forestBounds.z > 0)
+  assert.ok(maxForestThreats >= 24 && forestBounds.x > 0 && forestBounds.z > 0)
+})
+
+test('Forest threat cap and wave cadence escalate with survival time', () => {
+  assert.equal(forestThreatCap(0), 8)
+  assert.ok(forestThreatCap(150) > forestThreatCap(0))
+  assert.equal(forestThreatCap(forestMissionSeconds), maxForestThreats)
+  assert.equal(forestWaveInterval(0), 24)
+  assert.ok(forestWaveInterval(150) < forestWaveInterval(0))
+  assert.equal(forestWaveInterval(forestMissionSeconds), 8)
+
+  const threats = new ForestThreats(0x51f0)
+  let openingCount = 0
+  for (let i = 0; i < 600; i++) {
+    for (const event of threats.update(0.5, { x: 0, z: 0 })) {
+      if (event.type === 'wave' && event.wave === 1) openingCount = event.count
+    }
+  }
+  assert.equal(openingCount, 4)
+  assert.ok(threats.count > openingCount * 4, 'late mission sustains far more active threats')
+  assert.equal(threats.count, maxForestThreats)
 })
 
 test('First forest wave spawns a deterministic pack a safe distance from the player', () => {

@@ -411,6 +411,10 @@ test('Bradley twin TOW launcher fires, cools down, empties and reloads from stow
   const spec = bradley.tow
   const state = bradley.towLauncherState
   assert.ok(spec && state)
+  assert.equal(spec.muzzles?.length, 2, 'the Bradley TOW launcher has twin launch tubes')
+  assert.deepEqual(spec.muzzles[0], spec.muzzle, 'the primary muzzle is the first launch tube')
+  assert.ok(spec.muzzles[1][0] > spec.muzzles[0][0], 'the second tube sits beside the first')
+  assert.ok(spec.muzzles[1][1] > 2.8 && spec.muzzles[1][2] < 0, 'the tubes sit high on the turret front')
 
   const first = bradley.fireTow(mount, 11, 60, 2.5, -120)
   assert.ok(first, 'first missile launches')
@@ -439,7 +443,11 @@ test('Bradley twin TOW launcher fires, cools down, empties and reloads from stow
   bradley.turretYaw = Math.PI / 2
   const second = bradley.fireTow(mount, 12, 50, 2, -90)
   assert.ok(second, 'second tube fires after the cooldown')
-  assert.ok(second.x > 1.4, `turret traverse moves the launcher to x=${second.x}`)
+  const expectedSecond = mount.local(new Vector3(), ...spec.muzzles[1])
+  assert.ok(Math.abs(second.x - expectedSecond.x) < 1e-6, `second tube x=${second.x}`)
+  assert.ok(Math.abs(second.y - expectedSecond.y) < 1e-6, `second tube y=${second.y}`)
+  assert.ok(Math.abs(second.z - expectedSecond.z) < 1e-6, `second tube z=${second.z}`)
+  assert.ok(second.x > 0.7, `turret traverse moves the launcher to x=${second.x}`)
   assert.ok(second.vx > 290 && Math.abs(second.vz) < 10, `launch velocity follows turret, got ${second.vx}, ${second.vz}`)
   assert.equal(state.missiles, 0)
   assert.equal(state.reloadRemaining, spec.reload)

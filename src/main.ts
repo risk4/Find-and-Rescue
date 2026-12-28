@@ -432,13 +432,19 @@ async function launch() {
   let forestTowHeld = false
   let forestTowReloading = false
   const forestTowMissiles: TowMissile[] = []
-  const forestWeaponOrder: ForestWeaponId[] = ['primary', 'secondary', 'tow']
+  const forestWeaponOrder: ForestWeaponId[] = ['primary', 'secondary', 'tow', 'all']
 
   function forestWeaponAvailable(weapon: ForestWeaponId) {
     if (!landVehicle) return false
     if (weapon === 'primary') return Boolean(landVehicle.gun)
     if (weapon === 'secondary') return Boolean(landVehicle.secondaryGun)
-    return Boolean(landVehicle.tow)
+    if (weapon === 'tow') return Boolean(landVehicle.tow)
+    // Combined fire only makes sense on a vehicle with at least two weapons.
+    const count =
+      (landVehicle.gun ? 1 : 0) +
+      (landVehicle.secondaryGun ? 1 : 0) +
+      (landVehicle.tow ? 1 : 0)
+    return count >= 2
   }
 
   function applyForestThreatHit(id: number, damage: number, x: number, y: number, z: number) {
@@ -537,7 +543,14 @@ async function launch() {
       return
     }
     forestSelectedWeapon = weapon
-    const label = weapon === 'primary' ? 'M242 25 mm' : weapon === 'secondary' ? 'M240C 7,62 mm' : 'BGM-71 TOW'
+    const label =
+      weapon === 'primary'
+        ? 'M242 25 mm'
+        : weapon === 'secondary'
+          ? 'M240C 7,62 mm'
+          : weapon === 'tow'
+            ? 'BGM-71 TOW'
+            : 'Semua senjata'
     notify(`Senjata: ${label}`, 1400)
   }
 
@@ -1222,9 +1235,10 @@ async function launch() {
           const selectedWeapon = forestSelectedWeapon
           const towSpec = landVehicle.tow
           const turretReady = Boolean(landVehicle.turret && forestThreats && !forestSummaryShown)
-          const canManualPrimary = manualFire && selectedWeapon === 'primary'
-          const canManualSecondary = manualFire && selectedWeapon === 'secondary'
-          const canManualTow = manualFire && selectedWeapon === 'tow'
+          const allWeapons = selectedWeapon === 'all'
+          const canManualPrimary = manualFire && (selectedWeapon === 'primary' || allWeapons)
+          const canManualSecondary = manualFire && (selectedWeapon === 'secondary' || allWeapons)
+          const canManualTow = manualFire && (selectedWeapon === 'tow' || allWeapons)
           let primaryFiring = false
           let secondaryFiring = false
           let primaryAim: ArrayLike<number> | undefined
@@ -1234,8 +1248,8 @@ async function launch() {
             if (controls.autoFire) {
               // Auto-fire controls only the weapon selected by the player.
               const activeSpec =
-                selectedWeapon === 'primary'
-                  ? forestGun?.spec
+                selectedWeapon === 'primary' || allWeapons
+                  ? forestGun?.spec ?? forestSecondaryGun?.spec ?? towSpec
                   : selectedWeapon === 'secondary'
                     ? forestSecondaryGun?.spec
                     : towSpec
@@ -1265,7 +1279,20 @@ async function launch() {
                   turretEngaged = true
                   const error = landVehicle.traverseTurret(pick.fire.dir, dt)
                   if (Math.abs(error) <= TURRET_ALIGNMENT) {
-                    if (selectedWeapon === 'primary' && forestGun) {
+                    if (allWeapons) {
+                      if (forestGun) {
+                        primaryFiring = true
+                        primaryAim = pick.fire.dir
+                      }
+                      if (forestSecondaryGun) {
+                        secondaryFiring = true
+                        secondaryAim = pick.fire.dir
+                      }
+                      if (towSpec) {
+                        const lock = nearestTowTarget(pick.fire.dir, towSpec.range, targets)
+                        if (lock) launchForestTow(lock)
+                      }
+                    } else if (selectedWeapon === 'primary' && forestGun) {
                       primaryFiring = true
                       primaryAim = pick.fire.dir
                     } else if (selectedWeapon === 'secondary' && forestSecondaryGun) {
@@ -1369,11 +1396,9 @@ async function launch() {
               targets,
               (x, z) => forestGround.height(x, z),
               (impact) => {
-                effects.flashAt(
-                  new Vector3(impact.x, impact.y, impact.z),
-                  new Vector3(0, 1, 0),
-                  2.6,
-                )
+                const point = new Vector3(impact.x, impact.y, impact.z)
+                effects.flashAt(point, new Vector3(0, 1, 0), impact.hit ? 3.2 : 2.6)
+                towView?.impact(impact.x, impact.y, impact.z)
                 sound.fire(1, 1, 0.4)
                 if (impact.hit && impact.targetId > 0) {
                   applyForestThreatHit(impact.targetId, impact.damage, impact.x, impact.y, impact.z)

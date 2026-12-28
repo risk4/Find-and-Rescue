@@ -247,8 +247,10 @@ const coaxM240C: GunSpec = {
 export interface TowSpec {
   name: string
   caliber: string
-  /** Muzzle in the turret's local frame (bow is -Z at zero yaw). */
+  /** Muzzle of the first launch tube in the turret's local frame (bow is -Z at zero yaw). */
   muzzle: [number, number, number]
+  /** Twin tube mouths in the turret's local frame; missiles alternate between them. */
+  muzzles?: [number, number, number][]
   /** Launcher door direction in the turret's local frame. */
   direction: [number, number, number]
   /** Ready missiles in the twin launch tube. */
@@ -272,8 +274,13 @@ export interface TowSpec {
 const towLauncher: TowSpec = {
   name: 'BGM-71 TOW',
   caliber: '152 mm HEAT',
-  // Folded on the turret's left side between the twin tubes, doors face forward.
-  muzzle: [-0.88, 2.17, -0.95],
+  // Twin tube mouths on the left side of the Bradley turret, measured from the
+  // imported turret mesh: two round 152 mm openings at y=3.059, z=-0.17.
+  muzzle: [-1.291, 3.059, -0.2],
+  muzzles: [
+    [-1.291, 3.059, -0.2],
+    [-0.969, 3.059, -0.2],
+  ],
   direction: [0, -0.02, -1],
   magazine: 2,
   reload: 12,
@@ -796,10 +803,14 @@ export class LandVehicle {
     const state = this.towLauncherState
     if (!spec || !state) return null
     if (state.missiles <= 0 || state.cooldownRemaining > 0 || state.reloadRemaining > 0) return null
+    const launchIndex = Math.max(0, spec.magazine - state.missiles)
     state.missiles -= 1
     state.cooldownRemaining = spec.cooldown
     if (state.missiles <= 0) state.reloadRemaining = spec.reload
-    const [mx, my, mz] = spec.muzzle
+    const tube = spec.muzzles?.length
+      ? spec.muzzles[launchIndex % spec.muzzles.length]
+      : spec.muzzle
+    const [mx, my, mz] = tube
     craft.local(TMP_MUZZLE, mx, my, mz)
     const [dx, dy, dz] = spec.direction
     // The tube turns with the turret and hull, so derive its world direction

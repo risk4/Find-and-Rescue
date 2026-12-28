@@ -64,7 +64,7 @@ test('Bradley weapon shortcuts dispatch a forest weapon selection without touchi
   }
   assert.match(
     controls,
-    /case 'Digit1':\s*case 'Digit2':\s*case 'Digit3':\s*\{[\s\S]*?if \(!this\.forestMode\) break[\s\S]*?key === 'Digit1' \? 'primary' : key === 'Digit2' \? 'secondary' : 'tow'[\s\S]*?storm-forest-weapon[\s\S]*?detail: weapon/,
+    /case 'Digit1':\s*case 'Digit2':\s*case 'Digit3':\s*case 'Digit4':\s*\{[\s\S]*?if \(!this\.forestMode\) break[\s\S]*?key === 'Digit1'[\s\S]*?'primary'[\s\S]*?'secondary'[\s\S]*?'tow'[\s\S]*?'all'[\s\S]*?storm-forest-weapon[\s\S]*?detail: weapon/,
   )
   assert.match(
     controls,
@@ -76,19 +76,21 @@ test('Bradley weapon shortcuts dispatch a forest weapon selection without touchi
 })
 
 test('HUD weapon selector buttons and main loop drive the Bradley loadout', () => {
-  for (const [id, weapon] of [
-    ['forest-weapon-primary', 'primary'],
-    ['forest-weapon-secondary', 'secondary'],
-    ['forest-weapon-tow', 'tow'],
+  for (const [id, weapon, key] of [
+    ['forest-weapon-primary', 'primary', '1'],
+    ['forest-weapon-secondary', 'secondary', '2'],
+    ['forest-weapon-tow', 'tow', '3'],
+    ['forest-weapon-all', 'all', '4'],
   ]) {
     assert.match(shell, new RegExp(`id="${id}"[^>]*aria-pressed="(?:true|false)"`), `${id} exists as a toggle button`)
-    assert.match(shell, new RegExp(`id="${id}"[^>]*aria-keyshortcuts="[123]"`), `${id} advertises its number key`)
+    assert.match(shell, new RegExp(`id="${id}"[^>]*aria-keyshortcuts="${key}"`), `${id} advertises its number key`)
     assert.match(forestHud, new RegExp(`weapon${weapon[0].toUpperCase()}${weapon.slice(1)}\\.addEventListener\\('click'[\\s\\S]*?selectWeapon\\?\\.\\('${weapon}'\\)`))
   }
   assert.match(shell, /id="forest-weapons"[^>]*aria-label="Pilih senjata M2 Bradley"/)
   assert.match(forestHud, /secondaryAmmo/)
   assert.match(forestHud, /missileAmmo/)
   assert.match(forestHud, /selectedWeapon/)
+  assert.match(forestHud, /this\.weaponTow,\s*this\.weaponAll,\s*\]\)\s*\{\s*button\.addEventListener\('keydown'[\s\S]*?event\.code === 'Space'[\s\S]*?stopPropagation/)
 
   const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
   assert.match(main, /window\.addEventListener\('storm-forest-weapon'/)
@@ -98,16 +100,24 @@ test('HUD weapon selector buttons and main loop drive the Bradley loadout', () =
   assert.match(main, /towView\?\.launch\(/)
   assert.match(main, /scene\.add\(towView\.group, towView\.trailGroup\)/)
   assert.match(main, /towView\?\.update\(forestTowMissiles, dt\)/)
+  assert.match(main, /towView\?\.impact\(impact\.x, impact\.y, impact\.z\)/)
   assert.match(main, /stepTowMissiles\(/)
   assert.match(main, /landVehicle\.fireTow\(/)
   assert.match(main, /landVehicle\.updateSecondaryWeapons\(dt\)/)
   assert.match(main, /selectWeapon: \(weapon\) => \{\s*selectForestWeapon\(weapon\)/)
-  // Only the selected Bradley weapon fires in auto-fire; TOW is not fired
-  // alongside the guns just because a target is heavy.
-  assert.match(main, /selectedWeapon === 'primary'\s*\?\s*forestGun\?\.spec/)
+  // Each single weapon fires on its own, while option 4 fires all three together.
+  assert.match(main, /const forestWeaponOrder: ForestWeaponId\[\] = \['primary', 'secondary', 'tow', 'all'\]/)
+  assert.match(main, /const allWeapons = selectedWeapon === 'all'/)
+  assert.match(main, /selectedWeapon === 'primary' \|\| allWeapons\s*\?\s*forestGun\?\.spec \?\? forestSecondaryGun\?\.spec \?\? towSpec/)
+  assert.match(main, /selectedWeapon === 'secondary'\s*\?\s*forestSecondaryGun\?\.spec/)
+  assert.match(main, /const canManualPrimary = manualFire && \(selectedWeapon === 'primary' \|\| allWeapons\)/)
+  assert.match(main, /const canManualSecondary = manualFire && \(selectedWeapon === 'secondary' \|\| allWeapons\)/)
+  assert.match(main, /const canManualTow = manualFire && \(selectedWeapon === 'tow' \|\| allWeapons\)/)
+  assert.match(main, /if \(allWeapons\) \{\s*if \(forestGun\)[\s\S]*?if \(forestSecondaryGun\)[\s\S]*?if \(towSpec\)[\s\S]*?launchForestTow\(lock\)/)
   assert.match(main, /selectedWeapon === 'primary' && forestGun/)
   assert.match(main, /selectedWeapon === 'secondary' && forestSecondaryGun/)
   assert.match(main, /selectedWeapon === 'tow' && towSpec/)
+  assert.match(main, /\/\/ Combined fire only makes sense on a vehicle with at least two weapons\./)
   assert.doesNotMatch(main, /selectedWeapon === 'tow' \|\| heavy/)
   assert.ok(forestHud.includes('Tembak otomatis senjata terpilih'))
 })

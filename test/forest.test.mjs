@@ -384,10 +384,13 @@ test('Bradley HUD shows coaxial and TOW ammunition plus the weapon selector and 
     'forest-weapon-primary',
     'forest-weapon-secondary',
     'forest-weapon-tow',
+    'forest-weapon-all',
   ]) {
     assert.ok(html.includes(`id="${id}"`), `missing Bradley HUD element #${id}`)
   }
   assert.match(html, /forest-weapon\[aria-pressed='true'\]/)
+  assert.match(html, /id="forest-weapon-all"[^>]*aria-keyshortcuts="4"[^>]*>Semua <kbd>4<\/kbd>/)
+  assert.match(html, /id="forest-weapon-all"[^>]*title="[^"]*M242[^"]*M240C[^"]*TOW/)
   assert.match(html, /id="forest-secondary-ammo"[^>]*hidden/)
   assert.match(html, /id="forest-missile-ammo"[^>]*hidden/)
   assert.match(html, /id="forest-weapons"[^>]*hidden/)
@@ -397,7 +400,8 @@ test('Bradley HUD shows coaxial and TOW ammunition plus the weapon selector and 
   assert.match(hud, /TOW \$\{formatForestAmmo\(state\.missileAmmo\)\}/)
   assert.ok(hud.includes('M240C 7,62 mm'))
   assert.ok(hud.includes('BGM-71 TOW'))
-  assert.ok(hud.includes('1 / 2 / 3'))
+  assert.ok(hud.includes('1 / 2 / 3 / 4'))
+  assert.ok(hud.includes('opsi Semua menembakkan M242, M240C, dan TOW bersamaan'))
   assert.ok(hud.includes('800 butir'))
   assert.ok(hud.includes('2 rudal siap'))
   const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')

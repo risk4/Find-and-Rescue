@@ -237,3 +237,44 @@ test('TOW missile view renders a visible exhaust flame, launch smoke and fading 
   assert.equal(view.group.children[0].visible, false)
   assert.equal(view.trailGroup.children.filter((node) => node.isSprite && node.visible).length, 0)
 })
+
+test('TOW impact detonates a pooled fireball, smoke, sparks, shockwave and light flash', async () => {
+  const { TowMissileView } = await import('../src/render/tow.ts')
+  const view = new TowMissileView()
+  const visibleNamed = (name) =>
+    view.trailGroup.children.filter((node) => node.isSprite && node.name === name && node.visible)
+  assert.equal(view.trailGroup.children[0].isInstancedMesh, true, 'the contrail mesh stays the first trail child')
+
+  view.impact(12, 1.5, -30)
+  const fire = visibleNamed('tow-blast-fire')
+  const smoke = visibleNamed('tow-blast-smoke')
+  const sparks = visibleNamed('tow-blast-spark')
+  const rings = view.trailGroup.children.filter(
+    (node) => node.isMesh && node.name === 'tow-blast-ring' && node.visible,
+  )
+  const light = view.trailGroup.getObjectByName('tow-blast-light')
+  assert.ok(fire.length >= 20, `the fireball uses a dense pool of growing sprites (${fire.length})`)
+  assert.ok(smoke.length >= 16, `the fireball leaves a lingering smoke cloud (${smoke.length})`)
+  assert.ok(sparks.length >= 18, `sparks are thrown from the blast (${sparks.length})`)
+  assert.equal(rings.length, 1, 'one grounded shockwave ring expands from the impact')
+  assert.ok(light && light.isPointLight && light.intensity > 0, 'a brief point light illuminates the blast')
+  assert.ok(Math.abs(light.position.x - 12) < 1e-6 && Math.abs(light.position.z + 30) < 1e-6)
+  assert.ok(fire.every((sprite) => Math.abs(sprite.position.x - 12) < 6 && Math.abs(sprite.position.z + 30) < 6))
+
+  // The flash cools quickly while the ring expands and then expires.
+  view.update([], 0.12)
+  assert.ok(light.intensity > 0 && light.intensity < 900, 'the point light fades quickly')
+  assert.ok(rings[0].scale.x > 0.8, 'the shockwave ring expands')
+  view.update([], 0.2)
+  assert.equal(light.intensity, 0, 'the light is off after its brief flash')
+  view.update([], 0.35)
+  assert.equal(rings[0].visible, false, 'the shockwave ring expires after its life')
+
+  // Clearing the scene removes every blast sprite and relights nothing.
+  view.clear()
+  assert.equal(visibleNamed('tow-blast-fire').length, 0)
+  assert.equal(visibleNamed('tow-blast-smoke').length, 0)
+  assert.equal(visibleNamed('tow-blast-spark').length, 0)
+  assert.equal(view.trailGroup.children.filter((node) => node.name === 'tow-blast-ring' && node.visible).length, 0)
+  assert.equal(light.intensity, 0)
+})

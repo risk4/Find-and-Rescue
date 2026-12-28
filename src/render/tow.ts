@@ -4,6 +4,7 @@ import {
   CanvasTexture,
   Color,
   CylinderGeometry,
+  DoubleSide,
   DynamicDrawUsage,
   Group,
   InstancedMesh,
@@ -11,6 +12,8 @@ import {
   MeshBasicMaterial,
   NormalBlending,
   Object3D,
+  PointLight,
+  RingGeometry,
   SRGBColorSpace,
   Sprite,
   SpriteMaterial,
@@ -50,6 +53,10 @@ const TRAIL_LIFE = 1.05
 const TRAIL_WIDTH = 0.16
 const MAX_SMOKE_PUFFS = 72
 const MAX_HOT_PUFFS = 16
+const MAX_BLAST_FIRE = 28
+const MAX_BLAST_SMOKE = 24
+const MAX_BLAST_SPARKS = 24
+const MAX_BLAST_RINGS = 3
 /** Spacing of lingering exhaust smoke puffs left along the flight path. */
 const FLIGHT_SMOKE_SPACING = 7
 
@@ -115,6 +122,17 @@ interface PreviousPoint {
   carry: number
 }
 
+interface BlastRing {
+  mesh: Mesh
+  material: MeshBasicMaterial
+  age: number
+  life: number
+  from: number
+  to: number
+  opacity: number
+  active: boolean
+}
+
 interface Puff {
   sprite: Sprite
   material: SpriteMaterial
@@ -154,6 +172,13 @@ export class TowMissileView {
   private readonly segments: TrailSegment[] = []
   private readonly smokePuffs: Puff[]
   private readonly hotPuffs: Puff[]
+  private readonly blastFirePuffs: Puff[]
+  private readonly blastSmokePuffs: Puff[]
+  private readonly blastSparkPuffs: Puff[]
+  private readonly blastRings: BlastRing[]
+  private readonly blastLight = new PointLight(0xffb15c, 0, 46, 1.7)
+  private blastLightTime = 0
+  private blastLightLife = 0.24
   private previous = new WeakMap<TowMissile, PreviousPoint>()
   /** Tail position recorded at launch, used to draw the first frame's trail. */
   private pendingLaunch: { x: number; y: number; z: number } | null = null
@@ -208,10 +233,38 @@ export class TowMissileView {
     this.trailGroup.add(this.trail)
     this.smokePuffs = this.makePuffPool(MAX_SMOKE_PUFFS, false)
     this.hotPuffs = this.makePuffPool(MAX_HOT_PUFFS, true)
+    this.blastFirePuffs = this.makePuffPool(MAX_BLAST_FIRE, true, 'tow-blast-fire')
+    this.blastSmokePuffs = this.makePuffPool(MAX_BLAST_SMOKE, false, 'tow-blast-smoke')
+    this.blastSparkPuffs = this.makePuffPool(MAX_BLAST_SPARKS, true, 'tow-blast-spark')
+    this.blastRings = []
+    const ringGeometry = new RingGeometry(0.72, 1, 36)
+    ringGeometry.rotateX(-Math.PI / 2)
+    for (let i = 0; i < MAX_BLAST_RINGS; i++) {
+      const material = new MeshBasicMaterial({
+        map: makeTrailTexture(),
+        color: 0xffb56b,
+        toneMapped: false,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        fog: false,
+        side: DoubleSide,
+        blending: AdditiveBlending,
+      })
+      const mesh = new Mesh(ringGeometry, material)
+      mesh.name = 'tow-blast-ring'
+      mesh.visible = false
+      mesh.frustumCulled = false
+      mesh.renderOrder = 4
+      this.trailGroup.add(mesh)
+      this.blastRings.push({ mesh, material, age: 0, life: 0.55, from: 1, to: 10, opacity: 0.85, active: false })
+    }
+    this.blastLight.name = 'tow-blast-light'
+    this.trailGroup.add(this.blastLight)
     if (typeof document !== 'undefined') void this.loadModel()
   }
 
-  private makePuffPool(count: number, additive: boolean): Puff[] {
+  private makePuffPool(count: number, additive: boolean, name = ''): Puff[] {
     const pool: Puff[] = []
     for (let i = 0; i < count; i++) {
       const material = new SpriteMaterial({
@@ -225,6 +278,7 @@ export class TowMissileView {
         blending: additive ? AdditiveBlending : NormalBlending,
       })
       const sprite = new Sprite(material)
+      sprite.name = name
       sprite.visible = false
       sprite.renderOrder = additive ? 4 : 3
       this.trailGroup.add(sprite)
@@ -366,11 +420,8 @@ export class TowMissileView {
     // Horizontal perpendicular for a little lateral spread without a solid box.
     const sideX = -uz
     const sideZ = ux
-    this.pendingLaunch = {
-      x: x - ux * TOW_HALF_LENGTH,
-      y: y - uy * TOW_HALF_LENGTH,
-      z: z - uz * TOW_HALF_LENGTH,
-    }
+    // Start the first contrail at the tube mouth itself, not behind the turret.
+    this.pendingLaunch = { x, y, z }
 
     // Posterior vent cloud: several small puffs drift back and up, expanding
     // and fading like real launch smoke.
@@ -435,6 +486,123 @@ export class TowMissileView {
     )
   }
 
+  /**
+   * Detonates the warhead: an expanding fireball, dark smoke column, sparks,
+   * a shockwave ring and a brief point-light flash. Pools keep it allocation-free.
+   */
+  impact(x: number, y: number, z: number) {
+    const tau = Math.PI * 2
+    // Central white-hot flash and bright rolling fireball.
+    for (let i = 0; i < 4; i++) {
+      const angle = this.rand() * tau
+      const spread = this.rand() * 0.5
+      this.spawnPuff(
+        this.blastFirePuffs,
+        x + Math.cos(angle) * spread,
+        y + 0.18 + this.rand() * 0.35,
+        z + Math.sin(angle) * spread,
+        Math.cos(angle) * (1 + this.rand() * 2),
+        1.5 + this.rand() * 1.8,
+        Math.sin(angle) * (1 + this.rand() * 2),
+        0.16 + this.rand() * 0.14,
+        2.4 + this.rand() * 1.4,
+        2.2,
+        i === 0 ? 0xfff7d6 : 0xffd37a,
+        0.95,
+        3.2,
+        0.2,
+      )
+    }
+    for (let i = 0; i < 18; i++) {
+      const angle = this.rand() * tau
+      const speed = 2.6 + this.rand() * 8.5
+      const lift = 1.4 + this.rand() * 7.2
+      const color = i % 3 === 0 ? 0xffd27a : i % 3 === 1 ? 0xff9838 : 0xf35a1d
+      this.spawnPuff(
+        this.blastFirePuffs,
+        x + (this.rand() - 0.5) * 0.7,
+        y + 0.2 + this.rand() * 0.8,
+        z + (this.rand() - 0.5) * 0.7,
+        Math.cos(angle) * speed,
+        lift,
+        Math.sin(angle) * speed,
+        0.36 + this.rand() * 0.52,
+        1.3 + this.rand() * 1.9,
+        2.0 + this.rand() * 1.5,
+        color,
+        0.78 + this.rand() * 0.18,
+        3.3,
+        0.4,
+      )
+    }
+    // Sparks thrown out and dragged down by gravity.
+    for (let i = 0; i < 20; i++) {
+      const angle = this.rand() * tau
+      const speed = 9 + this.rand() * 22
+      const up = 2 + this.rand() * 13
+      this.spawnPuff(
+        this.blastSparkPuffs,
+        x + (this.rand() - 0.5) * 0.3,
+        y + 0.15 + this.rand() * 0.5,
+        z + (this.rand() - 0.5) * 0.3,
+        Math.cos(angle) * speed,
+        up,
+        Math.sin(angle) * speed,
+        0.32 + this.rand() * 0.45,
+        0.12 + this.rand() * 0.16,
+        0.4,
+        i % 4 === 0 ? 0xfff1be : 0xffb24a,
+        0.92,
+        1.4,
+        -10.5,
+      )
+    }
+    // Thick smoke that lingers after the fireball has burned out.
+    for (let i = 0; i < 16; i++) {
+      const angle = this.rand() * tau
+      const speed = 1.1 + this.rand() * 3.8
+      const lift = 0.9 + this.rand() * 2.7
+      const shade = i % 3 === 0 ? 0x29251f : i % 3 === 1 ? 0x514a41 : 0x746b5f
+      this.spawnPuff(
+        this.blastSmokePuffs,
+        x + (this.rand() - 0.5) * 1.4,
+        y + 0.3 + this.rand() * 1.2,
+        z + (this.rand() - 0.5) * 1.4,
+        Math.cos(angle) * speed,
+        lift,
+        Math.sin(angle) * speed,
+        1.8 + this.rand() * 1.8,
+        1.1 + this.rand() * 1.3,
+        2.4 + this.rand() * 1.2,
+        shade,
+        0.52 + this.rand() * 0.24,
+        1.05,
+        0.85,
+      )
+    }
+    // Ground shockwave ring.
+    const ring =
+      this.blastRings.find((candidate) => !candidate.active) ??
+      this.blastRings.reduce((oldest, candidate) =>
+        candidate.age / candidate.life > oldest.age / oldest.life ? candidate : oldest,
+      )
+    ring.age = 0
+    ring.life = 0.55
+    ring.from = 0.8
+    ring.to = 9 + this.rand() * 3
+    ring.opacity = 0.9
+    ring.active = true
+    ring.mesh.position.set(x, y + 0.05, z)
+    ring.mesh.scale.setScalar(ring.from)
+    ring.material.opacity = ring.opacity
+    ring.mesh.visible = true
+    // Brief orange light flash over the surroundings.
+    this.blastLight.position.set(x, y + 0.75, z)
+    this.blastLightLife = 0.24
+    this.blastLightTime = this.blastLightLife
+    this.blastLight.intensity = 900
+  }
+
   /** Drops live markers and trails without waiting for them to expire. */
   clear() {
     this.segments.length = 0
@@ -442,11 +610,25 @@ export class TowMissileView {
     this.pendingLaunch = null
     this.trail.count = 0
     this.trail.visible = false
-    for (const puff of [...this.smokePuffs, ...this.hotPuffs]) {
+    for (const puff of [
+      ...this.smokePuffs,
+      ...this.hotPuffs,
+      ...this.blastFirePuffs,
+      ...this.blastSmokePuffs,
+      ...this.blastSparkPuffs,
+    ]) {
       puff.age = 0
       puff.life = 0
       puff.sprite.visible = false
     }
+    for (const ring of this.blastRings) {
+      ring.active = false
+      ring.age = 0
+      ring.mesh.visible = false
+      ring.material.opacity = 0
+    }
+    this.blastLight.intensity = 0
+    this.blastLightTime = 0
     for (const marker of this.markers) marker.visible = false
   }
 
@@ -484,6 +666,31 @@ export class TowMissileView {
     this.segments.length = write
     this.updatePuffs(this.smokePuffs, step)
     this.updatePuffs(this.hotPuffs, step)
+    this.updatePuffs(this.blastFirePuffs, step)
+    this.updatePuffs(this.blastSmokePuffs, step)
+    this.updatePuffs(this.blastSparkPuffs, step)
+    for (const ring of this.blastRings) {
+      if (!ring.active) continue
+      ring.age += step
+      if (ring.age >= ring.life) {
+        ring.active = false
+        ring.mesh.visible = false
+        ring.material.opacity = 0
+        continue
+      }
+      const t = ring.age / ring.life
+      const ease = 1 - Math.pow(1 - t, 3)
+      const scale = ring.from + (ring.to - ring.from) * ease
+      ring.mesh.scale.setScalar(scale)
+      ring.material.opacity = ring.opacity * Math.pow(1 - t, 1.7)
+    }
+    if (this.blastLightTime > 0) {
+      this.blastLightTime = Math.max(0, this.blastLightTime - step)
+      const k = this.blastLightTime / this.blastLightLife
+      this.blastLight.intensity = 900 * k * k
+    } else if (this.blastLight.intensity !== 0) {
+      this.blastLight.intensity = 0
+    }
 
     while (this.markers.length < shots.length) {
       const marker = this.createMarker()

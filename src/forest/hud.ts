@@ -9,7 +9,7 @@ export interface ForestHudAmmo {
   reloading: number
 }
 
-export type ForestWeaponId = 'primary' | 'secondary' | 'tow'
+export type ForestWeaponId = 'primary' | 'secondary' | 'tow' | 'all'
 
 export interface ForestHudThreatPoint {
   x: number
@@ -94,7 +94,7 @@ const forestHelpHtml = [
   '<h3>Kendali</h3>',
   '<ul>',
   '<li><b>W / S</b> Percepat / rem · <b>A / D</b> Kemudi</li>',
-  '<li><b>Q</b> Tembak senjata terpilih (tahan) · <b>1 / 2 / 3</b> Pilih M242 25 mm / M240C 7.62 mm / TOW · <b>X</b> Ganti senjata</li>',
+  '<li><b>Q</b> Tembak senjata terpilih (tahan) · <b>1 / 2 / 3 / 4</b> Pilih M242 25 mm / M240C 7.62 mm / TOW / semua senjata · <b>X</b> Ganti senjata</li>',
   '<li><b>V</b> Tembak otomatis senjata terpilih untuk ancaman hutan dari segala arah</li>',
   '<li><b>P</b> Ganti kamera POV · <b>R</b> Reset kamera · <b>H</b> Bantuan · <b>Spasi</b> Jeda</li>',
   '<li><b>M</b> Suara · <b>F</b> Layar penuh</li>',
@@ -103,7 +103,7 @@ const forestHelpHtml = [
   '<h3>Kendaraan &amp; cuaca hutan</h3>',
   '<ul>',
   '<li><b>Ford F-150</b> cepat tetapi tak bersenjata · <b>Humvee</b>, <b>Lynx KF41</b>, dan <b>M2 Bradley</b> bersenjata.</li>',
-  '<li><b>M2 Bradley</b> membawa meriam M242 25 mm (300 butir), senapan mesin koaksial M240C 7,62 mm (800 butir), dan peluncur rudal ganda BGM-71 TOW (2 rudal siap, muat ulang 12 dtk). Pilih senjata dengan tombol 1–3 atau tombol HUD; TOW terbang terkendali ke sasaran terkunci.</li>',
+  '<li><b>M2 Bradley</b> membawa meriam M242 25 mm (300 butir), senapan mesin koaksial M240C 7,62 mm (800 butir), dan peluncur rudal ganda BGM-71 TOW (2 rudal siap, muat ulang 12 dtk). Pilih senjata dengan tombol 1–4 atau tombol HUD; opsi Semua menembakkan M242, M240C, dan TOW bersamaan. TOW terbang terkendali ke sasaran terkunci.</li>',
   '<li>Amunisi kendaraan tempur terbatas: Humvee 100 butir, Lynx KF41 200 butir, M2 Bradley 300 butir. Jika habis, senjata dimuat ulang otomatis dengan jeda singkat.</li>',
   '<li><b>Cerah</b>, <b>Gelap berawan</b>, <b>Kabut</b>, dan <b>Bersalju</b> bisa diganti kapan saja lewat tombol Setelan.</li>',
   '<li>Jika integritas kendaraan habis, eksplorasi berakhir. Asap muncul saat kendaraan mulai rusak parah.</li>',
@@ -133,6 +133,7 @@ export class ForestHud {
   private readonly weaponPrimary = el<HTMLButtonElement>('forest-weapon-primary')
   private readonly weaponSecondary = el<HTMLButtonElement>('forest-weapon-secondary')
   private readonly weaponTow = el<HTMLButtonElement>('forest-weapon-tow')
+  private readonly weaponAll = el<HTMLButtonElement>('forest-weapon-all')
   private readonly progress = el('forest-progress')
   private readonly speedoValue = el('forest-speedo-value')
   private readonly speedoArc = el('forest-speedo-arc')
@@ -180,6 +181,7 @@ export class ForestHud {
       this.weaponPrimary,
       this.weaponSecondary,
       this.weaponTow,
+      this.weaponAll,
     ]) {
       button.addEventListener('keydown', (event) => {
         if (event.code === 'Space') event.stopPropagation()
@@ -188,6 +190,7 @@ export class ForestHud {
     this.weaponPrimary.addEventListener('click', () => this.actions.selectWeapon?.('primary'))
     this.weaponSecondary.addEventListener('click', () => this.actions.selectWeapon?.('secondary'))
     this.weaponTow.addEventListener('click', () => this.actions.selectWeapon?.('tow'))
+    this.weaponAll.addEventListener('click', () => this.actions.selectWeapon?.('all'))
     this.restartButton.addEventListener('click', () => {
       this.closeSummary()
       this.actions.restart()
@@ -264,6 +267,7 @@ export class ForestHud {
     this.weaponPrimary.setAttribute('aria-pressed', String(weapon === 'primary'))
     this.weaponSecondary.setAttribute('aria-pressed', String(weapon === 'secondary'))
     this.weaponTow.setAttribute('aria-pressed', String(weapon === 'tow'))
+    this.weaponAll.setAttribute('aria-pressed', String(weapon === 'all'))
   }
 
   private ammoState(ammo: ForestHudAmmo) {

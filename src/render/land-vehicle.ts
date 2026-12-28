@@ -771,8 +771,10 @@ function bradley(m: Materials): Built {
   box(group, m.paint, 0.3, 0.28, 0.3, 0, 2.2, -1.2, 0.04)
   cylinder(group, m.steelDark, 0.036, 0.045, 0.95, 0.36, 2.14, -1.95, 'z', 10)
   box(group, m.glass, 0.34, 0.14, 0.05, -0.3, 2.2, -1.15, 0.02)
-  box(group, m.paintDark, 0.44, 0.46, 0.9, -0.88, 2.16, -0.28, 0.05)
-  for (const y of [2.06, 2.28]) cylinder(group, m.trim, 0.1, 0.1, 0.36, -0.88, y, -0.74, 'z', 12)
+  // Twin TOW launcher box on the turret's left side, matching the imported
+  // Bradley mesh: two 152 mm tube mouths side by side at y=3.059, z=-0.175.
+  box(group, m.paintDark, 0.61, 0.41, 1.25, -1.13, 3.09, 0.45, 0.05)
+  for (const x of [-1.291, -0.969]) cylinder(group, m.trim, 0.079, 0.079, 1.24, x, 3.059, 0.45, 'z', 14)
   box(group, m.paintLight, 0.7, 0.06, 0.62, 0.34, 2.65, 0.32, 0.03)
   box(group, m.steelDark, 0.22, 0.3, 0.22, -0.36, 2.78, 0.2, 0.03)
   box(group, m.glass, 0.14, 0.1, 0.05, -0.36, 2.8, 0.06, 0.02)

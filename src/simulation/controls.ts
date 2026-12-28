@@ -749,6 +749,7 @@ export class Controls {
           'Digit1',
           'Digit2',
           'Digit3',
+          'Digit4',
           'KeyP',
           'KeyR',
           'KeyF',
@@ -787,9 +788,17 @@ export class Controls {
           break
         case 'Digit1':
         case 'Digit2':
-        case 'Digit3': {
+        case 'Digit3':
+        case 'Digit4': {
           if (!this.forestMode) break
-          const weapon = key === 'Digit1' ? 'primary' : key === 'Digit2' ? 'secondary' : 'tow'
+          const weapon =
+            key === 'Digit1'
+              ? 'primary'
+              : key === 'Digit2'
+                ? 'secondary'
+                : key === 'Digit3'
+                  ? 'tow'
+                  : 'all'
           window.dispatchEvent(new CustomEvent('storm-forest-weapon', { detail: weapon }))
           break
         }

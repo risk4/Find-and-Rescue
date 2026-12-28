@@ -304,7 +304,7 @@ async function launch() {
     if (forest.environment) scene.environment = forest.environment
     if (forestThreatView) scene.add(forestThreatView.group)
     if (mudSpray) scene.add(mudSpray.object)
-    if (towView) scene.add(towView.group)
+    if (towView) scene.add(towView.group, towView.trailGroup)
     scene.add(effects.group, spentCasings.group, damageSmoke.group)
   } else {
     scene.add(
@@ -485,7 +485,10 @@ async function launch() {
     const missile = landVehicle.fireTow(forestGunMount, target?.id ?? 0, tx, ty, tz)
     if (!missile) return false
     forestTowMissiles.push(missile)
-    effects.flashAt(new Vector3(missile.x, missile.y, missile.z), new Vector3(missile.vx, missile.vy, missile.vz).normalize(), spec.flash)
+    const flashPos = new Vector3(missile.x, missile.y, missile.z)
+    const flashDir = new Vector3(missile.vx, missile.vy, missile.vz).normalize()
+    towView?.launch(flashPos.x, flashPos.y, flashPos.z, flashDir.x, flashDir.y, flashDir.z)
+    effects.flashAt(flashPos, flashDir, spec.flash)
     sound.fire(0.95, 1, 0.45)
     if (state.reloadRemaining > 0 && !forestTowReloading) {
       forestTowReloading = true
@@ -591,7 +594,7 @@ async function launch() {
       landVehicle.towLauncherState.cooldownRemaining = 0
       landVehicle.towLauncherState.reloadRemaining = 0
     }
-    towView?.update(forestTowMissiles)
+    towView?.clear()
   }
 
   function forestSecondaryAmmoState(): ForestHudAmmo | undefined {
@@ -1375,7 +1378,7 @@ async function launch() {
               },
             )
           }
-          towView?.update(forestTowMissiles)
+          towView?.update(forestTowMissiles, dt)
           stepCasings(casings, dt, forestGround)
           stepTracers(
             tracers,

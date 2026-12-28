@@ -119,7 +119,7 @@ test('TOW renderer uses the supplied camouflage-coated missile GLB and aligns it
   const oriented = orientTowMissile(missile)
   oriented.updateMatrixWorld(true)
   const size = new Box3().setFromObject(oriented).getSize(new Vector3())
-  assert.ok(Math.abs(size.z - 1.5) < 1e-6, `length ${size.z}`)
+  assert.ok(Math.abs(size.z - 2.8) < 1e-6, `length ${size.z}`)
   const center = new Box3().setFromObject(oriented).getCenter(new Vector3())
   assert.ok(center.length() < 1e-6, `center ${center.toArray()}`)
 })
@@ -196,7 +196,8 @@ test('TOW missile view renders a visible exhaust flame, launch smoke and fading 
   assert.equal(trail.visible, false)
 
   view.launch(-0.88, 2.17, -0.95, 0, 0, -1)
-  view.update([shot(-0.9, 2.17, -7)], 1 / 60)
+  const missile = shot(-0.9, 2.17, -7)
+  view.update([missile], 1 / 60)
   assert.ok(trail.count >= 1, 'the first flight contrail segment is drawn')
   assert.equal(trail.visible, true)
   assert.ok(trail.instanceColor, 'per-segment colours provide the fade')
@@ -213,6 +214,14 @@ test('TOW missile view renders a visible exhaust flame, launch smoke and fading 
   })
   assert.ok(meshNames.includes('tow-body') && meshNames.includes('tow-nose'), 'fallback tube and nose are present')
   assert.deepEqual(spriteNames, ['tow-glow', 'tow-flame'], 'soft glow and flame sprites mark the exhaust')
+  const glow = marker.getObjectByName('tow-glow')
+  assert.ok(glow.position.z < -1.4, 'exhaust glow sits behind the tail so it does not cover the body')
+  // Further flight leaves a lingering smoke column behind the missile.
+  const launchSmoke = view.trailGroup.children.filter((node) => node.isSprite && node.visible).length
+  missile.z = -60
+  view.update([missile], 1 / 60)
+  const flightSmoke = view.trailGroup.children.filter((node) => node.isSprite && node.visible).length
+  assert.ok(flightSmoke > launchSmoke + 2, `flight leaves a lingering smoke column (${launchSmoke} -> ${flightSmoke})`)
 
   // The contrail outlives the missile briefly, then disappears completely.
   view.update([], 0.5)

@@ -20,12 +20,15 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { TowMissile } from '../simulation/land-vehicle.ts'
 
 export const TOW_MODEL_PATH = 'models/others/camouflage-coated_missiles.glb'
-const TOW_MODEL_LENGTH = 1.5
+// The real BGM-71 is 1.5 m long, but at 300 m/s it is only a few pixels wide
+// from the chase camera. Game-play readability needs a slightly larger body.
+const TOW_MODEL_LENGTH = 2.8
+const TOW_HALF_LENGTH = TOW_MODEL_LENGTH / 2
 
 const forward = new Vector3(0, 0, 1)
 const direction = new Vector3()
 
-/** Centers the imported missile, puts its long axis on +Z and scales it to 1.5 m. */
+/** Centers the imported missile, puts its long axis on +Z and scales it to 2.8 m. */
 export function orientTowMissile(source: Object3D, targetLength = TOW_MODEL_LENGTH) {
   source.updateMatrixWorld(true)
   const bounds = new Box3().setFromObject(source)
@@ -43,10 +46,12 @@ export function orientTowMissile(source: Object3D, targetLength = TOW_MODEL_LENG
 }
 
 const MAX_TRAIL_SEGMENTS = 96
-const TRAIL_LIFE = 0.9
-const TRAIL_WIDTH = 0.2
-const MAX_SMOKE_PUFFS = 28
+const TRAIL_LIFE = 1.05
+const TRAIL_WIDTH = 0.16
+const MAX_SMOKE_PUFFS = 72
 const MAX_HOT_PUFFS = 16
+/** Spacing of lingering exhaust smoke puffs left along the flight path. */
+const FLIGHT_SMOKE_SPACING = 7
 
 /** Soft round particle texture: hides the quad edge so puffs never look boxy. */
 function makePuffTexture() {
@@ -106,6 +111,8 @@ interface PreviousPoint {
   x: number
   y: number
   z: number
+  /** Distance flown since the last exhaust smoke puff, in metres. */
+  carry: number
 }
 
 interface Puff {
@@ -148,21 +155,23 @@ export class TowMissileView {
   private readonly smokePuffs: Puff[]
   private readonly hotPuffs: Puff[]
   private previous = new WeakMap<TowMissile, PreviousPoint>()
+  /** Tail position recorded at launch, used to draw the first frame's trail. */
+  private pendingLaunch: { x: number; y: number; z: number } | null = null
   private readonly dummy = new Object3D()
   private readonly trailColor = new Color()
   private seed = 0x7f4a7c15
 
   constructor() {
-    this.bodyGeometry = new CylinderGeometry(0.11, 0.11, 1.5, 12)
+    this.bodyGeometry = new CylinderGeometry(0.095, 0.095, TOW_MODEL_LENGTH, 12)
     this.bodyGeometry.rotateX(Math.PI / 2)
-    this.noseGeometry = new CylinderGeometry(0.02, 0.11, 0.34, 12)
+    this.noseGeometry = new CylinderGeometry(0.02, 0.095, 0.42, 12)
     this.noseGeometry.rotateX(Math.PI / 2)
     this.glowMaterial = new SpriteMaterial({
       map: this.puffTexture,
       color: 0xffc46b,
       toneMapped: false,
       transparent: true,
-      opacity: 0.8,
+      opacity: 0.5,
       depthWrite: false,
       fog: false,
       blending: AdditiveBlending,
@@ -314,18 +323,20 @@ export class TowMissileView {
     fallback.add(body)
     const nose = new Mesh(this.noseGeometry, this.noseMaterial)
     nose.name = 'tow-nose'
-    nose.position.z = 0.84
+    nose.position.z = TOW_HALF_LENGTH - 0.15
     fallback.add(nose)
     marker.add(fallback)
+    // Keep the exhaust sprites behind the tail so they mark the plume without
+    // covering the missile body when viewed from the chase camera.
     const glow = new Sprite(this.glowMaterial)
     glow.name = 'tow-glow'
-    glow.position.z = -0.72
-    glow.scale.set(0.95, 0.95, 1)
+    glow.position.z = -TOW_HALF_LENGTH - 0.45
+    glow.scale.set(0.85, 0.85, 1)
     marker.add(glow)
     const flame = new Sprite(this.flameMaterial)
     flame.name = 'tow-flame'
-    flame.position.z = -1.02
-    flame.scale.set(0.72, 0.72, 1)
+    flame.position.z = -TOW_HALF_LENGTH - 0.95
+    flame.scale.set(0.62, 0.62, 1)
     marker.add(flame)
     this.installModel(marker)
     return marker
@@ -355,6 +366,11 @@ export class TowMissileView {
     // Horizontal perpendicular for a little lateral spread without a solid box.
     const sideX = -uz
     const sideZ = ux
+    this.pendingLaunch = {
+      x: x - ux * TOW_HALF_LENGTH,
+      y: y - uy * TOW_HALF_LENGTH,
+      z: z - uz * TOW_HALF_LENGTH,
+    }
 
     // Posterior vent cloud: several small puffs drift back and up, expanding
     // and fading like real launch smoke.
@@ -423,6 +439,7 @@ export class TowMissileView {
   clear() {
     this.segments.length = 0
     this.previous = new WeakMap()
+    this.pendingLaunch = null
     this.trail.count = 0
     this.trail.visible = false
     for (const puff of [...this.smokePuffs, ...this.hotPuffs]) {
@@ -496,32 +513,71 @@ export class TowMissileView {
   }
 
   private recordFlight(shot: TowMissile) {
+    // Track the tail, not the centre, so the trail and plume never draw over
+    // the missile body itself.
+    const tx = shot.x - direction.x * TOW_HALF_LENGTH
+    const ty = shot.y - direction.y * TOW_HALF_LENGTH
+    const tz = shot.z - direction.z * TOW_HALF_LENGTH
     let previous = this.previous.get(shot)
     if (!previous) {
-      // Start the contrail just behind the missile on its first visible frame.
-      previous = {
-        x: shot.x - direction.x * 1.45,
-        y: shot.y - direction.y * 1.45,
-        z: shot.z - direction.z * 1.45,
-      }
+      // Start the first contrail segment at the launcher tail so a whole frame
+      // of travel (up to 20 m at the clamped timestep) is still drawn.
+      const start = this.pendingLaunch ?? { x: tx, y: ty, z: tz }
+      this.pendingLaunch = null
+      previous = { x: start.x, y: start.y, z: start.z, carry: 0 }
       this.previous.set(shot, previous)
     }
-    const length = Math.hypot(shot.x - previous.x, shot.y - previous.y, shot.z - previous.z)
+    const dx = tx - previous.x
+    const dy = ty - previous.y
+    const dz = tz - previous.z
+    const length = Math.hypot(dx, dy, dz)
     if (length < 0.04) return
     this.addSegment(
       previous.x,
       previous.y,
       previous.z,
-      shot.x,
-      shot.y,
-      shot.z,
+      tx,
+      ty,
+      tz,
       TRAIL_LIFE,
       TRAIL_WIDTH,
       false,
     )
-    previous.x = shot.x
-    previous.y = shot.y
-    previous.z = shot.z
+
+    // Leave a column of soft, lingering motor smoke along the flight path so
+    // the shot stays readable after the fast missile has flown far away.
+    const total = previous.carry + length
+    const puffs = Math.min(4, Math.floor(total / FLIGHT_SMOKE_SPACING))
+    if (puffs > 0) {
+      const first = FLIGHT_SMOKE_SPACING - previous.carry
+      for (let i = 0; i < puffs; i++) {
+        const t = Math.min(1, (first + i * FLIGHT_SMOKE_SPACING) / length)
+        const jitter = (this.rand() - 0.5) * 0.24
+        const drift = 0.5 + this.rand() * 0.6
+        this.spawnPuff(
+          this.smokePuffs,
+          previous.x + dx * t - direction.z * jitter,
+          previous.y + dy * t + (this.rand() - 0.5) * 0.1,
+          previous.z + dz * t + direction.x * jitter,
+          direction.x * drift - direction.z * jitter,
+          direction.y * drift + 0.12 + this.rand() * 0.2,
+          direction.z * drift + direction.x * jitter,
+          (1.05 + this.rand() * 0.55) * (1 + i * 0.05),
+          0.42 + this.rand() * 0.2,
+          2.8 + this.rand() * 1.2,
+          i % 3 === 0 ? 0xf3efe4 : 0xdedbd2,
+          0.4 + this.rand() * 0.16,
+          1.1,
+          0.16,
+        )
+      }
+      previous.carry = total - puffs * FLIGHT_SMOKE_SPACING
+    } else {
+      previous.carry = total
+    }
+    previous.x = tx
+    previous.y = ty
+    previous.z = tz
   }
 
   private renderTrail() {
@@ -530,8 +586,8 @@ export class TowMissileView {
       const segment = this.segments[i]
       const t = Math.max(0, Math.min(1, segment.age / segment.life))
       const fade = 1 - t
-      const brightness = fade * fade
-      const width = segment.width * (1 + t * 1.35)
+      const brightness = fade * Math.sqrt(fade)
+      const width = segment.width * (1 + t * 1.6)
       const sx = segment.bx - segment.ax
       const sy = segment.by - segment.ay
       const sz = segment.bz - segment.az
@@ -549,7 +605,7 @@ export class TowMissileView {
       if (segment.hot) {
         this.trailColor.setRGB(0.82 * brightness, 0.43 * brightness, 0.16 * brightness)
       } else {
-        this.trailColor.setRGB(0.48 * brightness, 0.45 * brightness, 0.4 * brightness)
+        this.trailColor.setRGB(0.5 * brightness, 0.49 * brightness, 0.44 * brightness)
       }
       this.trail.setColorAt(i, this.trailColor)
     }

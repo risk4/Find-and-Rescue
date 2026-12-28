@@ -374,3 +374,32 @@ test('forest HUD formats the countdown and keeps forest/sea shells separate', ()
   assert.match(main, /MudSpray/)
   assert.match(main, /setSunShaft/)
 })
+
+test('Bradley HUD shows coaxial and TOW ammunition plus the weapon selector and help copy', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
+  for (const id of [
+    'forest-secondary-ammo',
+    'forest-missile-ammo',
+    'forest-weapons',
+    'forest-weapon-primary',
+    'forest-weapon-secondary',
+    'forest-weapon-tow',
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `missing Bradley HUD element #${id}`)
+  }
+  assert.match(html, /forest-weapon\[aria-pressed='true'\]/)
+  assert.match(html, /id="forest-secondary-ammo"[^>]*hidden/)
+  assert.match(html, /id="forest-missile-ammo"[^>]*hidden/)
+  assert.match(html, /id="forest-weapons"[^>]*hidden/)
+
+  const hud = readFileSync(new URL('../src/forest/hud.ts', import.meta.url), 'utf8')
+  assert.match(hud, /M240C \$\{formatForestAmmo\(state\.secondaryAmmo\)\}/)
+  assert.match(hud, /TOW \$\{formatForestAmmo\(state\.missileAmmo\)\}/)
+  assert.ok(hud.includes('M240C 7,62 mm'))
+  assert.ok(hud.includes('BGM-71 TOW'))
+  assert.ok(hud.includes('1 / 2 / 3'))
+  assert.ok(hud.includes('800 butir'))
+  assert.ok(hud.includes('2 rudal siap'))
+  const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
+  assert.match(main, /weapons: Boolean\(landVehicle\?\.secondaryGun \|\| landVehicle\?\.tow\)/)
+})

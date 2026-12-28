@@ -39,12 +39,19 @@ import { Tracers } from './render/tracers.ts'
 import { TorpedoView } from './render/torpedoes.ts'
 import { DamageSmoke } from './render/damage-smoke.ts'
 import { MudSpray } from './render/mud-spray.ts'
-import { ForestHud } from './forest/hud.ts'
+import { ForestHud, type ForestHudAmmo, type ForestWeaponId } from './forest/hud.ts'
 import { recordMissionStat } from './landing/stats.ts'
 import { makeForest } from './render/forest.ts'
 import { makeForestThreatView } from './render/forest-threats.ts'
 import { makeLandVehicle } from './render/land-vehicle.ts'
-import { LandVehicle, type LandVehicleModel, type LandWorld } from './simulation/land-vehicle.ts'
+import { TowMissileView } from './render/tow.ts'
+import {
+  LandVehicle,
+  stepTowMissiles,
+  type LandVehicleModel,
+  type LandWorld,
+  type TowMissile,
+} from './simulation/land-vehicle.ts'
 import { initialEnvironment } from './simulation/environment.ts'
 import { ForestWeather } from './simulation/forest-weather.ts'
 import {
@@ -220,6 +227,7 @@ async function launch() {
   const torpedoView = new TorpedoView()
   const damageSmoke = new DamageSmoke()
   const mudSpray = forest ? new MudSpray() : null
+  const towView = forest ? new TowMissileView() : null
   const spentCasings = new Casings()
   const forestHud = forest
     ? new ForestHud({
@@ -248,6 +256,10 @@ async function launch() {
           fuelEmptyNotified = false
           forestCriticalNotified = false
           notify('Perbaikan selesai · integritas & bahan bakar 100%', 2600)
+          canvas.focus({ preventScroll: true })
+        },
+        selectWeapon: (weapon) => {
+          selectForestWeapon(weapon)
           canvas.focus({ preventScroll: true })
         },
       })
@@ -292,6 +304,7 @@ async function launch() {
     if (forest.environment) scene.environment = forest.environment
     if (forestThreatView) scene.add(forestThreatView.group)
     if (mudSpray) scene.add(mudSpray.object)
+    if (towView) scene.add(towView.group)
     scene.add(effects.group, spentCasings.group, damageSmoke.group)
   } else {
     scene.add(
@@ -413,6 +426,120 @@ async function launch() {
   let forestGun: Gun | null = null
   let forestGunHeld = false
   let forestGunReloading = false
+  let forestSecondaryGun: Gun | null = null
+  let forestSecondaryReloading = false
+  let forestSelectedWeapon: ForestWeaponId = 'primary'
+  let forestTowHeld = false
+  let forestTowReloading = false
+  const forestTowMissiles: TowMissile[] = []
+  const forestWeaponOrder: ForestWeaponId[] = ['primary', 'secondary', 'tow']
+
+  function forestWeaponAvailable(weapon: ForestWeaponId) {
+    if (!landVehicle) return false
+    if (weapon === 'primary') return Boolean(landVehicle.gun)
+    if (weapon === 'secondary') return Boolean(landVehicle.secondaryGun)
+    return Boolean(landVehicle.tow)
+  }
+
+  function applyForestThreatHit(id: number, damage: number, x: number, y: number, z: number) {
+    if (!forestThreats || !forestThreatView || forestSummaryShown) return
+    const event = forestThreats.hit(id, damage)
+    if (!event) return
+    const killed = event.type === 'killed'
+    forestThreatView.impact(x, y, z, killed)
+    const size = event.kind ? Math.min(1, forestThreatSpecs[event.kind].height / 5.6) : 0.3
+    if (killed) {
+      forestKills++
+      sound.beast('dead', threatPan(x, z), size)
+      if (event.kind === 'giant') notify('Raksasa rimba berhasil dihentikan', 2400)
+    } else {
+      sound.beast('hit', threatPan(x, z), size)
+    }
+  }
+
+  function launchForestTow(
+    target: { id: number; x: number; y: number; z: number } | null,
+    fallbackDir?: ArrayLike<number>,
+  ) {
+    if (!landVehicle || forestSummaryShown) return false
+    const spec = landVehicle.tow
+    const state = landVehicle.towLauncherState
+    if (!spec || !state) return false
+    if (state.missiles <= 0 || state.cooldownRemaining > 0 || state.reloadRemaining > 0) return false
+    let tx = 0
+    let ty = 0
+    let tz = 0
+    if (target) {
+      tx = target.x
+      ty = target.y
+      tz = target.z
+    } else {
+      landVehicle.turretLocal(autoMuzzle, spec.muzzle[0], spec.muzzle[1], spec.muzzle[2])
+      const dir = fallbackDir ?? landVehicle.turretDirection(new Vector3(), ...spec.direction).toArray()
+      tx = autoMuzzle.x + dir[0] * spec.range
+      ty = autoMuzzle.y + dir[1] * spec.range
+      tz = autoMuzzle.z + dir[2] * spec.range
+    }
+    const missile = landVehicle.fireTow(forestGunMount, target?.id ?? 0, tx, ty, tz)
+    if (!missile) return false
+    forestTowMissiles.push(missile)
+    effects.flashAt(new Vector3(missile.x, missile.y, missile.z), new Vector3(missile.vx, missile.vy, missile.vz).normalize(), spec.flash)
+    sound.fire(0.95, 1, 0.45)
+    if (state.reloadRemaining > 0 && !forestTowReloading) {
+      forestTowReloading = true
+      notify(`Rudal TOW habis · memuat ulang ${spec.reload} dtk`, 2600)
+    }
+    return true
+  }
+
+  function nearestTowTarget(
+    dir: ArrayLike<number>,
+    range: number,
+    targets: readonly TracerTarget[],
+  ) {
+    if (!landVehicle) return null
+    const muzzle = landVehicle.tow?.muzzle
+    if (!muzzle) return null
+    const origin = landVehicle.turretLocal(autoMuzzle, muzzle[0], muzzle[1], muzzle[2])
+    let best: { id: number; x: number; y: number; z: number; score: number } | null = null
+    for (const target of targets) {
+      const dx = target.x - origin.x
+      const dy = target.y - origin.y
+      const dz = target.z - origin.z
+      const dist = Math.hypot(dx, dy, dz)
+      if (dist > range || dist < 0.001) continue
+      const cos = (dx * dir[0] + dy * dir[1] + dz * dir[2]) / dist
+      if (cos < 0.55) continue
+      const score = dist * (2 - cos)
+      if (!best || score < best.score) {
+        best = { id: target.id, x: target.x, y: target.y, z: target.z, score }
+      }
+    }
+    return best
+  }
+
+  function selectForestWeapon(request: ForestWeaponId | 'cycle') {
+    if (!landVehicle?.turret) return
+    let weapon = request
+    if (weapon === 'cycle') {
+      const available = forestWeaponOrder.filter(forestWeaponAvailable)
+      if (!available.length) return
+      const current = available.indexOf(forestSelectedWeapon)
+      weapon = available[(current + 1 + available.length) % available.length]
+    }
+    if (!forestWeaponAvailable(weapon)) {
+      notify('Senjata tidak tersedia pada kendaraan ini', 1600)
+      return
+    }
+    forestSelectedWeapon = weapon
+    const label = weapon === 'primary' ? 'M242 25 mm' : weapon === 'secondary' ? 'M240C 7,62 mm' : 'BGM-71 TOW'
+    notify(`Senjata: ${label}`, 1400)
+  }
+
+  window.addEventListener('storm-forest-weapon', (event) => {
+    if (!forest) return
+    selectForestWeapon((event as CustomEvent<ForestWeaponId | 'cycle'>).detail)
+  })
   // The land vehicle's turret swings the muzzle, ejection port and bore with its
   // simulation azimuth; the gun only supplies its weapon spec.
   const forestGunMount: GunCarrier = {
@@ -449,8 +576,47 @@ async function launch() {
   }
   function resetForestGun() {
     forestGun = landVehicle?.gun ? new Gun(landVehicle.gun) : null
+    forestSecondaryGun = landVehicle?.secondaryGun ? new Gun(landVehicle.secondaryGun) : null
     forestGunHeld = false
     forestGunReloading = false
+    forestSecondaryReloading = false
+    forestTowHeld = false
+    forestTowReloading = false
+    forestSelectedWeapon = 'primary'
+    forestTowMissiles.length = 0
+    if (landVehicle?.towLauncherState && landVehicle.tow) {
+      landVehicle.towLauncherState.missiles = landVehicle.tow.magazine
+      landVehicle.towLauncherState.cooldownRemaining = 0
+      landVehicle.towLauncherState.reloadRemaining = 0
+    }
+    towView?.update(forestTowMissiles)
+  }
+
+  function forestSecondaryAmmoState(): ForestHudAmmo | undefined {
+    return forestSecondaryGun
+      ? {
+          rounds: forestSecondaryGun.rounds,
+          magazine: forestSecondaryGun.magazine,
+          reloading: forestSecondaryGun.reloadRemaining,
+        }
+      : undefined
+  }
+
+  function forestMissileAmmoState(): ForestHudAmmo | undefined {
+    if (!landVehicle?.towLauncherState || !landVehicle.tow) return undefined
+    const state = landVehicle.towLauncherState
+    return {
+      rounds: state.missiles,
+      magazine: landVehicle.tow.magazine,
+      reloading: state.reloadRemaining,
+    }
+  }
+
+  function forestWeaponFlags() {
+    return {
+      weapons: Boolean(landVehicle?.secondaryGun || landVehicle?.tow),
+      selectedWeapon: forestSelectedWeapon,
+    }
   }
   function swap(next: CraftKind) {
     if (next === craft) return
@@ -740,6 +906,9 @@ async function launch() {
       ammo: forestGun
         ? { rounds: forestGun.rounds, magazine: forestGun.magazine, reloading: forestGun.reloadRemaining }
         : undefined,
+      secondaryAmmo: forestSecondaryAmmoState(),
+      missileAmmo: forestMissileAmmoState(),
+      ...forestWeaponFlags(),
     })
     controls.requireStart()
     notify('Eksplorasi hutan siap · tekan Mulai untuk memulai', 3000)
@@ -929,6 +1098,9 @@ async function launch() {
           ammo: forestGun
             ? { rounds: forestGun.rounds, magazine: forestGun.magazine, reloading: forestGun.reloadRemaining }
             : undefined,
+          secondaryAmmo: forestSecondaryAmmoState(),
+          missileAmmo: forestMissileAmmoState(),
+          ...forestWeaponFlags(),
         })
         if (dt > 0 && !ambient) {
           time += dt
@@ -1039,62 +1211,100 @@ async function launch() {
             }
           }
           const manualFire = controls.firing && !forestSummaryShown
-          let firing = false
-          let aim: ArrayLike<number> | undefined
+          const selectedWeapon = forestSelectedWeapon
+          const towSpec = landVehicle.tow
+          const turretReady = Boolean(landVehicle.turret && forestThreats && !forestSummaryShown)
+          const canManualPrimary = manualFire && selectedWeapon === 'primary'
+          const canManualSecondary = manualFire && selectedWeapon === 'secondary'
+          const canManualTow = manualFire && selectedWeapon === 'tow'
+          let primaryFiring = false
+          let secondaryFiring = false
+          let primaryAim: ArrayLike<number> | undefined
+          let secondaryAim: ArrayLike<number> | undefined
           let turretEngaged = false
-          if (forestGun && forestThreats && !forestSummaryShown && landVehicle.turret) {
+          if (turretReady && landVehicle.turret) {
             if (controls.autoFire) {
-              landVehicle.turretLocal(
-                autoMuzzle,
-                forestGun.spec.muzzle[0],
-                forestGun.spec.muzzle[1],
-                forestGun.spec.muzzle[2],
-              )
-              const pick = pickTarget(
-                {
-                  x: autoMuzzle.x,
-                  y: autoMuzzle.y,
-                  z: autoMuzzle.z,
-                  heading: landVehicle.heading,
-                  speed: forestGun.spec.speed,
-                  range: forestGun.spec.range,
-                  arc: landVehicle.turret.arc,
-                },
-                forestThreats.list,
-                targets,
-              )
-              if (pick.fire) {
-                // Full-circle traverse: the turret slews to flank or rear threats
-                // first and opens fire as soon as the bore is on the lead point.
-                turretEngaged = true
-                const error = landVehicle.traverseTurret(pick.fire.dir, dt)
-                if (Math.abs(error) <= TURRET_ALIGNMENT) {
-                  firing = true
-                  aim = pick.fire.dir
+              const primarySpec = forestGun?.spec ?? forestSecondaryGun?.spec
+              if (primarySpec) {
+                landVehicle.turretLocal(
+                  autoMuzzle,
+                  primarySpec.muzzle[0],
+                  primarySpec.muzzle[1],
+                  primarySpec.muzzle[2],
+                )
+                const pick = pickTarget(
+                  {
+                    x: autoMuzzle.x,
+                    y: autoMuzzle.y,
+                    z: autoMuzzle.z,
+                    heading: landVehicle.heading,
+                    speed: primarySpec.speed,
+                    range: primarySpec.range,
+                    arc: landVehicle.turret.arc,
+                  },
+                  forestThreats!.list,
+                  targets,
+                )
+                if (pick.fire) {
+                  // Full-circle traverse: the turret slews to flank or rear threats
+                  // first and opens fire as soon as the bore is on the lead point.
+                  turretEngaged = true
+                  const error = landVehicle.traverseTurret(pick.fire.dir, dt)
+                  if (Math.abs(error) <= TURRET_ALIGNMENT) {
+                    if (forestGun) {
+                      primaryFiring = true
+                      primaryAim = pick.fire.dir
+                    }
+                    if (forestSecondaryGun) {
+                      secondaryFiring = true
+                      secondaryAim = pick.fire.dir
+                    }
+                    if (towSpec) {
+                      const lock = nearestTowTarget(pick.fire.dir, towSpec.range, targets)
+                      if (lock) {
+                        const kind = targets.find((t) => t.id === lock.id)?.kind
+                        const heavy = kind === 'giant' || kind === 'bear' || kind === 'tiger'
+                        if (selectedWeapon === 'tow' || heavy) launchForestTow(lock)
+                      }
+                    }
+                  }
+                } else {
+                  landVehicle.centerTurret(dt)
+                  if (pick.blocked && time - blockedHint > 12) {
+                    blockedHint = time
+                    notify('Ancaman di luar jangkauan tembak · dekati sasaran')
+                  }
                 }
               } else {
                 landVehicle.centerTurret(dt)
-                if (pick.blocked && time - blockedHint > 12) {
-                  blockedHint = time
-                  notify('Ancaman di luar jangkauan tembak · dekati sasaran')
-                }
               }
             } else {
               landVehicle.centerTurret(dt)
             }
-            // Manual trigger follows the barrel's current bearing instead of the
-            // hull; while the turret is slewing to an auto target it holds fire.
-            if (!turretEngaged && manualFire) {
-              firing = true
-              const bore = forestGun.spec.direction
-              landVehicle.turretDirection(autoAim, bore[0], bore[1], bore[2])
-              aim = [autoAim.x, autoAim.y, autoAim.z]
-            }
-          } else if (manualFire) {
-            firing = true
           }
+          // Manual fire follows the barrel's current bearing instead of the hull;
+          // while the turret is slewing to an auto target it holds fire.
+          if (!turretEngaged && canManualPrimary && forestGun) {
+            primaryFiring = true
+            const bore = forestGun.spec.direction
+            landVehicle.turretDirection(autoAim, bore[0], bore[1], bore[2])
+            primaryAim = [autoAim.x, autoAim.y, autoAim.z]
+          }
+          if (!turretEngaged && canManualSecondary && forestSecondaryGun) {
+            secondaryFiring = true
+            const bore = forestSecondaryGun.spec.direction
+            landVehicle.turretDirection(autoAim, bore[0], bore[1], bore[2])
+            secondaryAim = [autoAim.x, autoAim.y, autoAim.z]
+          }
+          if (canManualTow && !forestTowHeld && towSpec) {
+            const bore = towSpec.direction
+            landVehicle.turretDirection(autoAim, bore[0], bore[1], bore[2])
+            const dir = [autoAim.x, autoAim.y, autoAim.z]
+            launchForestTow(nearestTowTarget(dir, towSpec.range, targets), dir)
+          }
+          forestTowHeld = canManualTow
           if (forestGun) {
-            const fired = forestGun.update(dt, forestGunMount, firing, tracers, casings, aim)
+            const fired = forestGun.update(dt, forestGunMount, primaryFiring, tracers, casings, primaryAim)
             if (fired > 0) {
               effects.flashAt(forestGun.muzzle, forestGun.shotDirection, forestGun.spec.flash)
               sound.fire(forestGun.spec.tone, fired, 60 / forestGun.spec.rpm)
@@ -1108,10 +1318,62 @@ async function launch() {
               forestGunReloading = false
               if (!forestSummaryShown) notify(`Senjata siap · ${forestGun.magazine} butir`, 1600)
             }
-          } else if (firing && !forestGunHeld) {
+          }
+          if (forestSecondaryGun) {
+            const fired = forestSecondaryGun.update(
+              dt,
+              forestGunMount,
+              secondaryFiring,
+              tracers,
+              casings,
+              secondaryAim,
+            )
+            if (fired > 0) {
+              effects.flashAt(forestSecondaryGun.muzzle, forestSecondaryGun.shotDirection, forestSecondaryGun.spec.flash)
+              sound.fire(forestSecondaryGun.spec.tone, fired, 60 / forestSecondaryGun.spec.rpm)
+            }
+            if (forestSecondaryGun.reloading) {
+              if (!forestSecondaryReloading) {
+                forestSecondaryReloading = true
+                notify(`M240C habis · memuat ulang ${forestSecondaryGun.reloadTime} dtk`, 2200)
+              }
+            } else if (forestSecondaryReloading) {
+              forestSecondaryReloading = false
+              if (!forestSummaryShown) notify(`M240C siap · ${forestSecondaryGun.magazine} butir`, 1600)
+            }
+          }
+          landVehicle.updateSecondaryWeapons(dt)
+          if (landVehicle.towLauncherState) {
+            if (forestTowReloading && landVehicle.towLauncherState.reloadRemaining === 0) {
+              forestTowReloading = false
+              if (!forestSummaryShown) notify(`Rudal TOW siap · ${landVehicle.tow?.magazine ?? 0} rudal`, 1800)
+            }
+          }
+          const anyTriggerHeld = primaryFiring || secondaryFiring || canManualTow
+          if (!forestGun && !forestSecondaryGun && !towSpec && manualFire && !forestGunHeld) {
             notify('Ford F-150 tidak bersenjata · pilih kendaraan tempur di Setelan')
           }
-          forestGunHeld = firing
+          forestGunHeld = anyTriggerHeld || manualFire
+          if (!forestSummaryShown) {
+            stepTowMissiles(
+              forestTowMissiles,
+              dt,
+              targets,
+              (x, z) => forestGround.height(x, z),
+              (impact) => {
+                effects.flashAt(
+                  new Vector3(impact.x, impact.y, impact.z),
+                  new Vector3(0, 1, 0),
+                  2.6,
+                )
+                sound.fire(1, 1, 0.4)
+                if (impact.hit && impact.targetId > 0) {
+                  applyForestThreatHit(impact.targetId, impact.damage, impact.x, impact.y, impact.z)
+                }
+              },
+            )
+          }
+          towView?.update(forestTowMissiles)
           stepCasings(casings, dt, forestGround)
           stepTracers(
             tracers,

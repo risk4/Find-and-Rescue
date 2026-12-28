@@ -219,10 +219,84 @@ export const landVehicleSpecs: Record<LandVehicleModel, LandVehicleSpec> = {
   },
 }
 
+const coaxM240C: GunSpec = {
+  name: 'M240C 7.62 mm',
+  caliber: '7.62 × 51 mm',
+  rpm: 650,
+  speed: 853,
+  range: 900,
+  spread: 0.011,
+  // Right of the 25 mm barrel in the same mantlet, forward of the turret ring.
+  muzzle: [0.38, 2.14, -1.95],
+  direction: [0, -0.05, -1],
+  width: 0.055,
+  flash: 0.42,
+  tone: 0.12,
+  // The M240C shares the Bradley's 7.62 mm belt feed from stowage; the ready
+  // box holds 800 linked rounds (two M13 links' worth from the 2,200 carried).
+  magazine: 800,
+  reload: 6,
+  casing: {
+    port: [0.5, 2.08, -0.6],
+    velocity: [3.2, 2.6, 1.2],
+    length: 0.095,
+    radius: 0.011,
+  },
+}
+
+export interface TowSpec {
+  name: string
+  caliber: string
+  /** Muzzle in the turret's local frame (bow is -Z at zero yaw). */
+  muzzle: [number, number, number]
+  /** Launcher door direction in the turret's local frame. */
+  direction: [number, number, number]
+  /** Ready missiles in the twin launch tube. */
+  magazine: number
+  /** Seconds to reload the launch tube from the hull's missile stowage. */
+  reload: number
+  /** Seconds between launches while the tube is loaded. */
+  cooldown: number
+  /** Missile flight speed in m/s. */
+  speed: number
+  /** Maximum guided flight distance in m. */
+  range: number
+  /** Warhead damage against forest threats. */
+  damage: number
+  /** Visual body length in m. */
+  width: number
+  /** Muzzle-flash visual radius in m. */
+  flash: number
+}
+
+const towLauncher: TowSpec = {
+  name: 'BGM-71 TOW',
+  caliber: '152 mm HEAT',
+  // Folded on the turret's left side between the twin tubes, doors face forward.
+  muzzle: [-0.88, 2.17, -0.95],
+  direction: [0, -0.02, -1],
+  magazine: 2,
+  reload: 12,
+  cooldown: 1.2,
+  speed: 300,
+  range: 900,
+  damage: 250,
+  width: 0.18,
+  flash: 2.2,
+}
+
 export const landVehicleGunSpecs: Partial<Record<LandVehicleModel, GunSpec>> = {
   humvee: crewGun,
   'lynx-kf41': autocannonLynx,
   'm2-bradley': autocannonBradley,
+}
+
+export const landVehicleSecondaryGuns: Partial<Record<LandVehicleModel, GunSpec>> = {
+  'm2-bradley': coaxM240C,
+}
+
+export const landVehicleTowSpecs: Partial<Record<LandVehicleModel, TowSpec>> = {
+  'm2-bradley': towLauncher,
 }
 
 export const isLandVehicleModel = (value: unknown): value is LandVehicleModel =>
@@ -242,6 +316,137 @@ export const defaultLandWorld: LandWorld = { height: groundHeight, grip: surface
 
 const wrapAngle = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
 const GRAVITY = 9.81
+
+/** A TOW missile in guided flight toward a locked threat. */
+export interface TowMissile {
+  /** Forest threat ID the missile is locked onto (0 = no target). */
+  id: number
+  x: number
+  y: number
+  z: number
+  vx: number
+  vy: number
+  vz: number
+  age: number
+  life: number
+  /** Warhead damage applied on a direct hit. */
+  damage: number
+  /** Current aim point on the locked threat. */
+  targetX: number
+  targetY: number
+  targetZ: number
+}
+
+const TMP_MUZZLE = new Vector3()
+const TMP_DIR = new Vector3()
+
+/** Maximum steering rate of a TOW missile in flight, rad/s. */
+const TOW_TURN_RATE = 5.5
+/** Extra collision padding on top of a threat's hit radius, in m. */
+const TOW_HIT_PAD = 0.6
+
+export interface TowTargetVolume {
+  id: number
+  x: number
+  y: number
+  z: number
+  radius: number
+}
+
+export interface TowImpact {
+  x: number
+  y: number
+  z: number
+  targetId: number
+  damage: number
+  /** True when the warhead struck the locked threat; false for ground or burnout. */
+  hit: boolean
+}
+
+/**
+ * Guids every live TOW missile toward its locked target volume and resolves
+ * direct hits, ground strikes and fuel burnout. Returns the number still flying.
+ */
+export function stepTowMissiles(
+  missiles: TowMissile[],
+  dt: number,
+  targets: readonly TowTargetVolume[],
+  ground: (x: number, z: number) => number,
+  onImpact?: (impact: TowImpact) => void,
+): number {
+  if (!(dt > 0) || missiles.length === 0) return 0
+  let write = 0
+  for (let i = 0; i < missiles.length; i++) {
+    const m = missiles[i]
+    m.age += dt
+    let target: TowTargetVolume | undefined
+    for (const t of targets) {
+      if (t.id === m.id) {
+        target = t
+        break
+      }
+    }
+    if (target) {
+      m.targetX = target.x
+      m.targetY = target.y
+      m.targetZ = target.z
+    }
+    // Steer the velocity toward the target with a capped turn rate so the
+    // missile can track moving animals but cannot snap around instantly.
+    const speed = Math.hypot(m.vx, m.vy, m.vz) || 1
+    let dx = m.targetX - m.x
+    let dy = m.targetY - m.y
+    let dz = m.targetZ - m.z
+    const dist = Math.hypot(dx, dy, dz)
+    if (dist > 0.001) {
+      dx /= dist
+      dy /= dist
+      dz /= dist
+      const wx = dx * speed - m.vx
+      const wy = dy * speed - m.vy
+      const wz = dz * speed - m.vz
+      const wlen = Math.hypot(wx, wy, wz)
+      const maxDelta = TOW_TURN_RATE * dt * speed
+      const scale = wlen > maxDelta ? maxDelta / wlen : 1
+      m.vx += wx * scale
+      m.vy += wy * scale
+      m.vz += wz * scale
+      // Keep the speed constant regardless of steering.
+      const newSpeed = Math.hypot(m.vx, m.vy, m.vz) || 1
+      m.vx = (m.vx / newSpeed) * speed
+      m.vy = (m.vy / newSpeed) * speed
+      m.vz = (m.vz / newSpeed) * speed
+    }
+    const nx = m.x + m.vx * dt
+    const ny = m.y + m.vy * dt
+    const nz = m.z + m.vz * dt
+    m.x = nx
+    m.y = ny
+    m.z = nz
+    let resolved = false
+    if (target) {
+      const reach = target.radius + TOW_HIT_PAD
+      const d = Math.hypot(target.x - m.x, target.y - m.y, target.z - m.z)
+      if (d <= reach) {
+        onImpact?.({ x: m.x, y: m.y, z: m.z, targetId: m.id, damage: m.damage, hit: true })
+        resolved = true
+      }
+    }
+    if (!resolved && m.y <= ground(m.x, m.z)) {
+      onImpact?.({ x: m.x, y: ground(m.x, m.z), z: m.z, targetId: m.id, damage: m.damage, hit: false })
+      resolved = true
+    }
+    if (!resolved && m.age >= m.life) {
+      onImpact?.({ x: m.x, y: m.y, z: m.z, targetId: m.id, damage: m.damage, hit: false })
+      resolved = true
+    }
+    if (!resolved) {
+      missiles[write++] = m
+    }
+  }
+  missiles.length = write
+  return write
+}
 const AIR_DENSITY = 1.2
 const MAX_SUBSTEP = 1 / 120
 /** Stiffness of the tyre/track resistance to sideways sliding in 1/s. */
@@ -268,6 +473,16 @@ export class LandVehicle {
   readonly gun?: GunSpec
   /** Rotating weapon station; absent on unarmed vehicles. */
   readonly turret?: TurretSpec
+  readonly secondaryGun?: GunSpec
+  /** Twin anti-tank missile launcher state. */
+  towLauncherState?: {
+    /** Ready missiles loaded in the twin tubes (0 = empty, 2 = full). */
+    missiles: number
+    /** Seconds remaining before the next launch can fire. */
+    cooldownRemaining: number
+    /** Seconds remaining before an empty launcher is reloaded from the hull's stowage. */
+    reloadRemaining: number
+  }
   heading = 0
   /** Turret azimuth relative to the hull in rad; zero is forward (-Z), positive turns right. */
   turretYaw = 0
@@ -308,6 +523,15 @@ export class LandVehicle {
     this.spec = landVehicleSpecs[model]
     this.gun = landVehicleGunSpecs[model]
     this.turret = landVehicleTurrets[model]
+    this.secondaryGun = landVehicleSecondaryGuns[model]
+    const tow = landVehicleTowSpecs[model]
+    if (tow) {
+      this.towLauncherState = {
+        missiles: tow.magazine,
+        cooldownRemaining: 0,
+        reloadRemaining: 0,
+      }
+    }
   }
 
   /** Signed speed along the heading in m/s. */
@@ -389,6 +613,61 @@ export class LandVehicle {
       .set(x * c - z * s, y, x * s + z * c)
       .applyQuaternion(this.attitude)
       .normalize()
+  }
+
+  /** The vehicle's TOW launcher spec, if it has one. */
+  get tow(): TowSpec | undefined {
+    return landVehicleTowSpecs[this.model]
+  }
+
+  /** Advances the TOW launcher's cooldown and reload timer. */
+  updateSecondaryWeapons(dt: number) {
+    if (!(dt > 0) || !this.towLauncherState) return
+    const state = this.towLauncherState
+    state.cooldownRemaining = Math.max(0, state.cooldownRemaining - dt)
+    if (state.reloadRemaining > 0) {
+      state.reloadRemaining = Math.max(0, state.reloadRemaining - dt)
+      if (state.reloadRemaining === 0) state.missiles = this.tow?.magazine ?? 0
+    }
+  }
+
+  /**
+   * Fires a TOW missile if the launcher is loaded and not on cooldown/reload.
+   * Returns the missile's initial state, or null when no launch happened.
+   */
+  fireTow(
+    craft: { local(out: Vector3, x: number, y: number, z: number): Vector3 },
+    targetId: number,
+    targetX: number,
+    targetY: number,
+    targetZ: number,
+  ): TowMissile | null {
+    const spec = this.tow
+    const state = this.towLauncherState
+    if (!spec || !state) return null
+    if (state.missiles <= 0 || state.cooldownRemaining > 0 || state.reloadRemaining > 0) return null
+    state.missiles -= 1
+    state.cooldownRemaining = spec.cooldown
+    if (state.missiles <= 0) state.reloadRemaining = spec.reload
+    craft.local(TMP_MUZZLE, spec.muzzle[0], spec.muzzle[1], spec.muzzle[2])
+    const speed = spec.speed
+    const [dx, dy, dz] = spec.direction
+    TMP_DIR.set(dx, dy, dz).normalize()
+    return {
+      id: targetId,
+      x: TMP_MUZZLE.x,
+      y: TMP_MUZZLE.y,
+      z: TMP_MUZZLE.z,
+      vx: TMP_DIR.x * speed,
+      vy: TMP_DIR.y * speed,
+      vz: TMP_DIR.z * speed,
+      age: 0,
+      life: spec.range / speed,
+      damage: spec.damage,
+      targetX,
+      targetY,
+      targetZ,
+    }
   }
 
   hit(amount: number) {

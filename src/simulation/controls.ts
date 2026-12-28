@@ -581,7 +581,7 @@ export class Controls {
       notify(
         this.autoFire
           ? this.forestMode
-            ? 'Tembak otomatis aktif · kendaraan tempur membidik ancaman hutan dari segala arah · Q tembak manual'
+            ? 'Tembak otomatis aktif · kendaraan tempur membidik ancaman hutan dari segala arah · Q tembak manual · 1/2/3 pilih senjata'
             : this.armed
               ? 'Tembak otomatis aktif · senapan dan torpedo membidik hiu, pterosaurus, dan spinosaurus yang mengancam · Q tembak manual'
               : 'Tembak otomatis aktif · model penyelamat tanpa senjata, pilih model tempur untuk memakainya'
@@ -745,6 +745,10 @@ export class Controls {
           'KeyD',
           'KeyQ',
           'KeyV',
+          'KeyX',
+          'Digit1',
+          'Digit2',
+          'Digit3',
           'KeyP',
           'KeyR',
           'KeyF',
@@ -780,6 +784,18 @@ export class Controls {
         case 'KeyV':
           this.autoFireSwitch.checked = !this.autoFire
           autoFireChanged()
+          break
+        case 'Digit1':
+        case 'Digit2':
+        case 'Digit3': {
+          if (!this.forestMode) break
+          const weapon = key === 'Digit1' ? 'primary' : key === 'Digit2' ? 'secondary' : 'tow'
+          window.dispatchEvent(new CustomEvent('storm-forest-weapon', { detail: weapon }))
+          break
+        }
+        case 'KeyX':
+          if (!this.forestMode) break
+          window.dispatchEvent(new CustomEvent('storm-forest-weapon', { detail: 'cycle' }))
           break
         case 'KeyT': {
           if (this.forestMode) break

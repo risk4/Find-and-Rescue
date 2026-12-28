@@ -106,3 +106,51 @@ test('tracked vehicles run their track plates and expose headlamp control', () =
     view.setHeadlights(0)
   }
 })
+
+test('TOW missile view pools markers, follows flight state and points downrange', async () => {
+  const { TowMissileView } = await import('../src/render/tow.ts')
+  const view = new TowMissileView()
+  const shot = (x, y, z, vx, vy, vz) => ({
+    id: 1,
+    x,
+    y,
+    z,
+    vx,
+    vy,
+    vz,
+    age: 0,
+    life: 3,
+    damage: 250,
+    targetX: 0,
+    targetY: 0,
+    targetZ: -100,
+  })
+  const west = shot(-20, 2.4, -40, -300, 0, 0)
+  const north = shot(5, 3, -10, 0, 0, -300)
+  view.update([west, north])
+  assert.equal(view.group.children.length, 2)
+  const first = view.group.children[0]
+  const second = view.group.children[1]
+  assert.equal(first.visible, true)
+  assert.equal(second.visible, true)
+  assert.ok(first.position.distanceTo(new Vector3(-20, 2.4, -40)) < 1e-9)
+  assert.ok(second.position.distanceTo(new Vector3(5, 3, -10)) < 1e-9)
+  const nose = new Vector3(0, 0, 1).applyQuaternion(first.quaternion)
+  assert.ok(nose.distanceTo(new Vector3(-1, 0, 0)) < 1e-6, 'marker nose follows the missile velocity')
+  const noseN = new Vector3(0, 0, 1).applyQuaternion(second.quaternion)
+  assert.ok(noseN.distanceTo(new Vector3(0, 0, -1)) < 1e-6)
+
+  // Removing a missile hides the trailing pooled marker; markers are reused by index.
+  view.update([north])
+  assert.equal(view.group.children.length, 2, 'markers stay pooled')
+  assert.equal(first.visible, true)
+  assert.ok(first.position.distanceTo(new Vector3(5, 3, -10)) < 1e-9)
+  assert.equal(second.visible, false)
+  view.update([])
+  assert.equal(first.visible, false)
+  assert.equal(second.visible, false)
+  // A new marker is only allocated when the volley grows.
+  view.update([west])
+  assert.equal(view.group.children.length, 2)
+  assert.equal(first.visible, true)
+})

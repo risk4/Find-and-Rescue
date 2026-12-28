@@ -4,10 +4,14 @@ import { Vector3 } from 'three'
 import {
   LandVehicle,
   landVehicleGunSpecs,
+  landVehicleSecondaryGuns,
   landVehicleSpecs,
+  landVehicleTowSpecs,
   landVehicleTurrets,
   isLandVehicleModel,
+  stepTowMissiles,
 } from '../src/simulation/land-vehicle.ts'
+import { Gun } from '../src/simulation/guns.ts'
 import { ObstacleField } from '../src/simulation/forest-layout.ts'
 import { groundHeight, terrainHeight, trailDeckHeight, trailHalfWidth } from '../src/simulation/terrain.ts'
 
@@ -301,4 +305,223 @@ test('the vehicle leaves the ground over a crest and lands again', () => {
   }
   assert.ok(airborne > 3, 'wheels lose contact over the crest')
   assert.ok(vehicle.load > 0.5, 'and the vehicle is back on the ground afterwards')
+})
+
+test('only the M2 Bradley carries the coaxial M240C and twin BGM-71 TOW launcher', () => {
+  const coax = landVehicleSecondaryGuns['m2-bradley']
+  const tow = landVehicleTowSpecs['m2-bradley']
+  assert.ok(coax, 'Bradley has a coaxial machine gun')
+  assert.ok(tow, 'Bradley has a TOW launcher')
+  for (const id of ['f150', 'humvee', 'lynx-kf41']) {
+    assert.equal(landVehicleSecondaryGuns[id], undefined, `${id} has no coaxial gun`)
+    assert.equal(landVehicleTowSpecs[id], undefined, `${id} has no TOW launcher`)
+    const vehicle = new LandVehicle(id)
+    assert.equal(vehicle.secondaryGun, undefined)
+    assert.equal(vehicle.tow, undefined)
+    assert.equal(vehicle.towLauncherState, undefined)
+  }
+  // M240C 7.62 mm coaxial: 800-round ready belt, 650 rpm, 6 s reload.
+  assert.equal(coax.name, 'M240C 7.62 mm')
+  assert.match(coax.caliber, /7\.62/)
+  assert.equal(coax.magazine, 800)
+  assert.equal(coax.reload, 6)
+  assert.equal(coax.rpm, 650)
+  assert.equal(coax.speed, 853)
+  assert.equal(coax.range, 900)
+  assert.ok(coax.muzzle[0] > 0 && coax.muzzle[0] < 1, 'coaxial muzzle sits right of the main gun')
+  assert.ok(coax.muzzle[2] < -1, 'coaxial muzzle protrudes from the mantlet')
+  assert.ok(coax.casing.port[1] < coax.muzzle[1], 'cases eject below the bore')
+  // Twin BGM-71 TOW: two ready missiles, 12 s reload, 1.2 s between launches.
+  assert.equal(tow.name, 'BGM-71 TOW')
+  assert.match(tow.caliber, /152 mm HEAT/)
+  assert.equal(tow.magazine, 2)
+  assert.equal(tow.reload, 12)
+  assert.equal(tow.cooldown, 1.2)
+  assert.equal(tow.speed, 300)
+  assert.equal(tow.range, 900)
+  assert.equal(tow.damage, 250)
+  assert.ok(tow.muzzle[0] < 0, 'launcher sits on the turret left side')
+  assert.ok(tow.direction[2] < -0.9, 'launcher faces forward')
+
+  const bradley = new LandVehicle('m2-bradley')
+  assert.equal(bradley.secondaryGun, coax)
+  assert.equal(bradley.tow, tow)
+  assert.deepEqual(bradley.towLauncherState, { missiles: 2, cooldownRemaining: 0, reloadRemaining: 0 })
+})
+
+test('the M240C fires at its belt-fed cadence from the coaxial port and reloads', () => {
+  const bradley = new LandVehicle('m2-bradley')
+  bradley.place(0, 0, 0)
+  bradley.step(dt, { thrust: 0, turn: 0 }, flat())
+  const spec = bradley.secondaryGun
+  const gun = new Gun(spec)
+  const mount = {
+    get attitude() {
+      return bradley.attitude
+    },
+    get velocity() {
+      return bradley.velocity
+    },
+    local(out, x, y, z) {
+      return bradley.turretLocal(out, x, y, z)
+    },
+  }
+  const tracers = []
+  const casings = []
+  let fired = 0
+  for (let i = 0; i < 60; i++) fired += gun.update(dt, mount, true, tracers, casings)
+  assert.ok(fired >= 9 && fired <= 12, `650 rpm gives about 11 rounds in one second, got ${fired}`)
+  assert.equal(gun.rounds, 800 - fired)
+  assert.equal(tracers.length, fired)
+  assert.equal(casings.length, fired)
+  assert.ok(Math.abs(gun.muzzle.x - spec.muzzle[0]) < 1e-6)
+  assert.ok(Math.abs(gun.muzzle.y - spec.muzzle[1]) < 1e-6)
+  assert.ok(Math.abs(gun.muzzle.z - spec.muzzle[2]) < 1e-6)
+  assert.equal(tracers[0].damage, 1 + Math.round(spec.tone * 3))
+  assert.ok(Math.abs(Math.hypot(tracers[0].vx, tracers[0].vy, tracers[0].vz) - spec.speed) < 1e-6)
+
+  // Hold the trigger until the belt empties; the gun then reloads for 6 s.
+  let guard = 0
+  while (!gun.reloading && guard < 10000) {
+    gun.update(dt, mount, true, tracers, casings)
+    guard++
+  }
+  assert.ok(gun.reloading, 'empty belt starts reloading')
+  assert.ok(Math.abs(gun.reloadRemaining - 6) < 1e-9)
+  for (let i = 0; i < 300; i++) gun.update(dt, mount, true, tracers, casings)
+  assert.equal(gun.reloading, true)
+  assert.ok(Math.abs(gun.reloadRemaining - 1) < 1e-9)
+  assert.equal(gun.rounds, 0, 'trigger held on an empty belt fires nothing')
+  for (let i = 0; i < 70; i++) gun.update(dt, mount, false, tracers, casings)
+  assert.equal(gun.reloading, false)
+  assert.equal(gun.rounds, 800, 'reloaded to a full belt')
+  assert.equal(gun.update(dt, mount, true, tracers, casings), 1, 'fresh belt fires immediately')
+  assert.equal(gun.rounds, 799)
+})
+
+test('Bradley twin TOW launcher fires, cools down, empties and reloads from stowage', () => {
+  const bradley = new LandVehicle('m2-bradley')
+  bradley.place(0, 0, 0)
+  bradley.step(dt, { thrust: 0, turn: 0 }, flat())
+  const mount = {
+    local(out, x, y, z) {
+      return bradley.turretLocal(out, x, y, z)
+    },
+  }
+  const spec = bradley.tow
+  const state = bradley.towLauncherState
+  assert.ok(spec && state)
+
+  const first = bradley.fireTow(mount, 11, 60, 2.5, -120)
+  assert.ok(first, 'first missile launches')
+  assert.equal(first.id, 11)
+  assert.equal(first.damage, spec.damage)
+  assert.ok(Math.abs(first.x - spec.muzzle[0]) < 1e-6)
+  assert.ok(Math.abs(first.y - spec.muzzle[1]) < 1e-6)
+  assert.ok(Math.abs(first.z - spec.muzzle[2]) < 1e-6)
+  assert.ok(Math.abs(Math.hypot(first.vx, first.vy, first.vz) - spec.speed) < 1e-6)
+  assert.ok(first.vz < -290, 'missile leaves the forward-facing launcher')
+  assert.ok(Math.abs(first.life - spec.range / spec.speed) < 1e-9)
+  assert.deepEqual([first.targetX, first.targetY, first.targetZ], [60, 2.5, -120])
+  assert.equal(state.missiles, 1)
+  assert.equal(state.cooldownRemaining, spec.cooldown)
+  assert.equal(state.reloadRemaining, 0)
+
+  // The second tube is on cooldown right after the first launch.
+  assert.equal(bradley.fireTow(mount, 12, 50, 2, -90), null)
+  bradley.updateSecondaryWeapons(spec.cooldown - 0.05)
+  assert.equal(bradley.fireTow(mount, 12, 50, 2, -90), null)
+  bradley.updateSecondaryWeapons(0.06)
+  assert.equal(state.cooldownRemaining, 0)
+
+  // Rotating the turret swings the launcher and its missile launch point.
+  bradley.turretYaw = Math.PI / 2
+  const second = bradley.fireTow(mount, 12, 50, 2, -90)
+  assert.ok(second, 'second tube fires after the cooldown')
+  assert.ok(second.x > 1.4, `turret traverse moves the launcher to x=${second.x}`)
+  assert.equal(state.missiles, 0)
+  assert.equal(state.reloadRemaining, spec.reload)
+
+  // The empty launcher cannot fire while reloading, then refills both tubes.
+  assert.equal(bradley.fireTow(mount, 13, 0, 0, 0), null)
+  bradley.updateSecondaryWeapons(spec.reload - 0.1)
+  assert.ok(Math.abs(state.reloadRemaining - 0.1) < 1e-9)
+  assert.equal(state.missiles, 0)
+  assert.equal(bradley.fireTow(mount, 13, 0, 0, 0), null)
+  bradley.updateSecondaryWeapons(0.11)
+  assert.equal(state.reloadRemaining, 0)
+  assert.equal(state.missiles, 2)
+  assert.ok(bradley.fireTow(mount, 14, 0, 0, 0), 'reloaded launcher fires again')
+
+  // Non-Bradley vehicles have no launcher to fire or advance.
+  const humvee = new LandVehicle('humvee')
+  humvee.updateSecondaryWeapons(1)
+  assert.equal(humvee.fireTow(mount, 1, 0, 0, -10), null)
+})
+
+test('TOW missiles home onto a locked threat with a capped turn rate and apply warhead damage', () => {
+  const makeMissile = (overrides) => ({
+    id: 7,
+    x: 0,
+    y: 2.2,
+    z: 0,
+    vx: 0,
+    vy: -6,
+    vz: -300,
+    age: 0,
+    life: 3,
+    damage: 250,
+    targetX: 0,
+    targetY: 2.2,
+    targetZ: -100,
+    ...overrides,
+  })
+  const target = (x = 30, z = -80, radius = 1.3) => [{ id: 7, x, y: 2.2, z, radius }]
+
+  // A hard right-hand target cannot snap the missile around in one step.
+  const turning = [makeMissile({ targetX: 80, targetY: 2.2, targetZ: 0 })]
+  assert.equal(stepTowMissiles(turning, dt, target(80, 0), () => 0), 1)
+  const missile = turning[0]
+  assert.ok(missile.vx > 0 && missile.vx < 40, `capped lateral turn, vx=${missile.vx}`)
+  assert.ok(missile.vz < -290, 'the missile mostly keeps its forward momentum')
+
+  // Off-axis locked target is intercepted while the target updates its position.
+  const shots = [makeMissile()]
+  const impacts = []
+  let targetX = 30
+  for (let i = 0; i < 600 && shots.length > 0; i++) {
+    targetX -= 0.02
+    stepTowMissiles(shots, dt, target(targetX), () => 0, (impact) => impacts.push(impact))
+  }
+  assert.equal(shots.length, 0, 'missile resolved')
+  assert.equal(impacts.length, 1)
+  assert.equal(impacts[0].hit, true)
+  assert.equal(impacts[0].targetId, 7)
+  assert.equal(impacts[0].damage, 250)
+  assert.ok(impacts[0].z < -40, 'hit occurred downrange near the target')
+
+  // Without a target in flight the missile dives and explodes on the ground.
+  const groundShots = [makeMissile({ id: 0, x: 0, y: 1, z: 0, vx: 0, vy: -80, vz: 0, targetY: -100 })]
+  const groundHits = []
+  stepTowMissiles(groundShots, dt, [], () => 0, (impact) => groundHits.push(impact))
+  assert.equal(groundShots.length, 0)
+  assert.equal(groundHits[0].hit, false)
+  assert.equal(groundHits[0].y, 0)
+
+  // A missile that misses or outlives its fuel burns out at its flight limit.
+  const expired = [makeMissile({ id: 0, x: 0, y: 500, z: 0, vx: 0, vy: 0, vz: -300, life: 0.02, targetY: 500, targetZ: -1000 })]
+  const expiries = []
+  stepTowMissiles(expired, 0.05, [], () => 0, (impact) => expiries.push(impact))
+  assert.equal(expired.length, 0)
+  assert.equal(expiries[0].hit, false)
+  assert.ok(expiries[0].z < -10)
+
+  // A live missile stays pooled and non-positive steps do nothing.
+  const live = [makeMissile()]
+  assert.equal(stepTowMissiles(live, 0, target(30), () => 0), 0)
+  assert.equal(stepTowMissiles(live, -1, target(30), () => 0), 0)
+  assert.equal(live.length, 1)
+  assert.equal(stepTowMissiles(live, dt, target(30), () => 0), 1)
+  assert.equal(live.length, 1)
+  assert.ok(live[0].age > 0)
 })

@@ -9,6 +9,8 @@ export interface ForestHudAmmo {
   reloading: number
 }
 
+export type ForestWeaponId = 'primary' | 'secondary' | 'tow'
+
 export interface ForestHudThreatPoint {
   x: number
   z: number
@@ -31,6 +33,14 @@ export interface ForestHudState {
   kills: number
   /** Ready rounds and reload status of the vehicle's gun; omitted when unarmed. */
   ammo?: ForestHudAmmo
+  /** Coaxial machine-gun ammo; omitted on vehicles without a secondary gun. */
+  secondaryAmmo?: ForestHudAmmo
+  /** TOW launcher state; omitted on vehicles without a launcher. */
+  missileAmmo?: ForestHudAmmo
+  /** Whether to show the weapon selector on the HUD. */
+  weapons?: boolean
+  /** Currently selected weapon. */
+  selectedWeapon?: ForestWeaponId
 }
 
 export interface ForestSummaryStats {
@@ -47,6 +57,7 @@ export interface ForestHudActions {
   camera?: () => CameraMode | void
   siren?: (on: boolean) => void
   repair?: () => void
+  selectWeapon?: (weapon: ForestWeaponId) => void
 }
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -83,7 +94,7 @@ const forestHelpHtml = [
   '<h3>Kendali</h3>',
   '<ul>',
   '<li><b>W / S</b> Percepat / rem · <b>A / D</b> Kemudi</li>',
-  '<li><b>Q</b> Tembak senjata kendaraan tempur (tahan)</li>',
+  '<li><b>Q</b> Tembak senjata terpilih (tahan) · <b>1 / 2 / 3</b> Pilih M242 25 mm / M240C 7.62 mm / TOW · <b>X</b> Ganti senjata</li>',
   '<li><b>V</b> Tembak otomatis untuk ancaman hutan dari segala arah</li>',
   '<li><b>P</b> Ganti kamera POV · <b>R</b> Reset kamera · <b>H</b> Bantuan · <b>Spasi</b> Jeda</li>',
   '<li><b>M</b> Suara · <b>F</b> Layar penuh</li>',
@@ -92,6 +103,7 @@ const forestHelpHtml = [
   '<h3>Kendaraan &amp; cuaca hutan</h3>',
   '<ul>',
   '<li><b>Ford F-150</b> cepat tetapi tak bersenjata · <b>Humvee</b>, <b>Lynx KF41</b>, dan <b>M2 Bradley</b> bersenjata.</li>',
+  '<li><b>M2 Bradley</b> membawa meriam M242 25 mm (300 butir), senapan mesin koaksial M240C 7,62 mm (800 butir), dan peluncur rudal ganda BGM-71 TOW (2 rudal siap, muat ulang 12 dtk). Pilih senjata dengan tombol 1–3 atau tombol HUD; TOW terbang terkendali ke sasaran terkunci.</li>',
   '<li>Amunisi kendaraan tempur terbatas: Humvee 100 butir, Lynx KF41 200 butir, M2 Bradley 300 butir. Jika habis, senjata dimuat ulang otomatis dengan jeda singkat.</li>',
   '<li><b>Cerah</b>, <b>Gelap berawan</b>, <b>Kabut</b>, dan <b>Bersalju</b> bisa diganti kapan saja lewat tombol Setelan.</li>',
   '<li>Jika integritas kendaraan habis, eksplorasi berakhir. Asap muncul saat kendaraan mulai rusak parah.</li>',
@@ -115,6 +127,12 @@ export class ForestHud {
   private readonly threats = el('forest-threats')
   private readonly kills = el('forest-kills')
   private readonly ammo = el('forest-ammo')
+  private readonly secondaryAmmo = el('forest-secondary-ammo')
+  private readonly missileAmmo = el('forest-missile-ammo')
+  private readonly weapons = el('forest-weapons')
+  private readonly weaponPrimary = el<HTMLButtonElement>('forest-weapon-primary')
+  private readonly weaponSecondary = el<HTMLButtonElement>('forest-weapon-secondary')
+  private readonly weaponTow = el<HTMLButtonElement>('forest-weapon-tow')
   private readonly progress = el('forest-progress')
   private readonly speedoValue = el('forest-speedo-value')
   private readonly speedoArc = el('forest-speedo-arc')
@@ -159,11 +177,17 @@ export class ForestHud {
       this.actionSiren,
       this.actionRepair,
       this.actionHelp,
+      this.weaponPrimary,
+      this.weaponSecondary,
+      this.weaponTow,
     ]) {
       button.addEventListener('keydown', (event) => {
         if (event.code === 'Space') event.stopPropagation()
       })
     }
+    this.weaponPrimary.addEventListener('click', () => this.actions.selectWeapon?.('primary'))
+    this.weaponSecondary.addEventListener('click', () => this.actions.selectWeapon?.('secondary'))
+    this.weaponTow.addEventListener('click', () => this.actions.selectWeapon?.('tow'))
     this.restartButton.addEventListener('click', () => {
       this.closeSummary()
       this.actions.restart()
@@ -236,6 +260,20 @@ export class ForestHud {
     this.actionSiren.setAttribute('aria-pressed', String(on))
   }
 
+  private setSelectedWeapon(weapon: ForestWeaponId) {
+    this.weaponPrimary.setAttribute('aria-pressed', String(weapon === 'primary'))
+    this.weaponSecondary.setAttribute('aria-pressed', String(weapon === 'secondary'))
+    this.weaponTow.setAttribute('aria-pressed', String(weapon === 'tow'))
+  }
+
+  private ammoState(ammo: ForestHudAmmo) {
+    return ammo.reloading > 0
+      ? 'reload'
+      : Math.max(0, Math.ceil(ammo.rounds)) <= Math.max(0, ammo.magazine) * 0.2
+        ? 'low'
+        : ''
+  }
+
   private syncPause(paused: boolean) {
     this.pauseButton.dataset.paused = String(paused)
     this.pauseButton.setAttribute('aria-pressed', String(paused))
@@ -279,6 +317,14 @@ export class ForestHud {
     this.helpOpener = null
     this.ammo.textContent = '—'
     this.ammo.dataset.state = ''
+    this.secondaryAmmo.textContent = '—'
+    this.secondaryAmmo.dataset.state = ''
+    this.secondaryAmmo.hidden = true
+    this.missileAmmo.textContent = '—'
+    this.missileAmmo.dataset.state = ''
+    this.missileAmmo.hidden = true
+    this.weapons.hidden = true
+    this.setSelectedWeapon('primary')
     this.setSiren(false)
     this.actions.siren?.(false)
     this.syncPause(false)
@@ -502,16 +548,36 @@ export class ForestHud {
 
     if (state.ammo) {
       this.ammo.textContent = formatForestAmmo(state.ammo)
-      this.ammo.dataset.state =
-        state.ammo.reloading > 0
-          ? 'reload'
-          : Math.max(0, Math.ceil(state.ammo.rounds)) <= Math.max(0, state.ammo.magazine) * 0.2
-            ? 'low'
-            : ''
+      this.ammo.dataset.state = this.ammoState(state.ammo)
     } else {
       this.ammo.textContent = '—'
       this.ammo.dataset.state = ''
     }
+    if (state.secondaryAmmo) {
+      this.secondaryAmmo.hidden = false
+      this.secondaryAmmo.textContent = `M240C ${formatForestAmmo(state.secondaryAmmo)}`
+      this.secondaryAmmo.dataset.state = this.ammoState(state.secondaryAmmo)
+    } else {
+      this.secondaryAmmo.hidden = true
+      this.secondaryAmmo.textContent = '—'
+      this.secondaryAmmo.dataset.state = ''
+    }
+    if (state.missileAmmo) {
+      this.missileAmmo.hidden = false
+      this.missileAmmo.textContent = `TOW ${formatForestAmmo(state.missileAmmo)}`
+      this.missileAmmo.dataset.state =
+        state.missileAmmo.reloading > 0
+          ? 'reload'
+          : Math.ceil(state.missileAmmo.rounds) <= 0
+            ? 'empty'
+            : ''
+    } else {
+      this.missileAmmo.hidden = true
+      this.missileAmmo.textContent = '—'
+      this.missileAmmo.dataset.state = ''
+    }
+    this.weapons.hidden = !state.weapons
+    if (state.selectedWeapon) this.setSelectedWeapon(state.selectedWeapon)
 
     this.drawMinimap(state)
   }

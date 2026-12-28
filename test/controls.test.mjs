@@ -56,3 +56,47 @@ test('Game canvas receives mouse drags during play but stays click-through on th
   assert.match(shell, /body:not\(\.landing-active\) #game \{\s*pointer-events: auto;/)
   assert.match(shell, /body\.landing-active #hud,/)
 })
+
+test('Bradley weapon shortcuts dispatch a forest weapon selection without touching sea controls', () => {
+  // 1 / 2 / 3 select M242, M240C and TOW in the forest; X cycles available weapons.
+  for (const code of ['Digit1', 'Digit2', 'Digit3', 'KeyX']) {
+    assert.ok(controls.includes(`'${code}'`), `${code} is handled by the keyboard`)
+  }
+  assert.match(
+    controls,
+    /case 'Digit1':\s*case 'Digit2':\s*case 'Digit3':\s*\{[\s\S]*?if \(!this\.forestMode\) break[\s\S]*?key === 'Digit1' \? 'primary' : key === 'Digit2' \? 'secondary' : 'tow'[\s\S]*?storm-forest-weapon[\s\S]*?detail: weapon/,
+  )
+  assert.match(
+    controls,
+    /case 'KeyX':\s*if \(!this\.forestMode\) break[\s\S]*?storm-forest-weapon[\s\S]*?detail: 'cycle'/,
+  )
+  // Existing manual and automatic trigger shortcuts remain wired through the controls.
+  assert.match(controls, /this\.keys\.has\('KeyQ'\)/)
+  assert.match(controls, /case 'KeyV':/)
+})
+
+test('HUD weapon selector buttons and main loop drive the Bradley loadout', () => {
+  for (const [id, weapon] of [
+    ['forest-weapon-primary', 'primary'],
+    ['forest-weapon-secondary', 'secondary'],
+    ['forest-weapon-tow', 'tow'],
+  ]) {
+    assert.match(shell, new RegExp(`id="${id}"[^>]*aria-pressed="(?:true|false)"`), `${id} exists as a toggle button`)
+    assert.match(shell, new RegExp(`id="${id}"[^>]*aria-keyshortcuts="[123]"`), `${id} advertises its number key`)
+    assert.match(forestHud, new RegExp(`weapon${weapon[0].toUpperCase()}${weapon.slice(1)}\\.addEventListener\\('click'[\\s\\S]*?selectWeapon\\?\\.\\('${weapon}'\\)`))
+  }
+  assert.match(shell, /id="forest-weapons"[^>]*aria-label="Pilih senjata M2 Bradley"/)
+  assert.match(forestHud, /secondaryAmmo/)
+  assert.match(forestHud, /missileAmmo/)
+  assert.match(forestHud, /selectedWeapon/)
+
+  const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
+  assert.match(main, /window\.addEventListener\('storm-forest-weapon'/)
+  assert.match(main, /function selectForestWeapon\(request: ForestWeaponId \| 'cycle'\)/)
+  assert.match(main, /forestSecondaryGun = landVehicle\?\.secondaryGun \? new Gun\(landVehicle\.secondaryGun\) : null/)
+  assert.match(main, /new TowMissileView\(\)/)
+  assert.match(main, /stepTowMissiles\(/)
+  assert.match(main, /landVehicle\.fireTow\(/)
+  assert.match(main, /landVehicle\.updateSecondaryWeapons\(dt\)/)
+  assert.match(main, /selectWeapon: \(weapon\) => \{\s*selectForestWeapon\(weapon\)/)
+})

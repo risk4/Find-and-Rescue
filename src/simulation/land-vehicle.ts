@@ -338,6 +338,7 @@ export interface TowMissile {
 }
 
 const TMP_MUZZLE = new Vector3()
+const TMP_TIP = new Vector3()
 const TMP_DIR = new Vector3()
 
 /** Maximum steering rate of a TOW missile in flight, rad/s. */
@@ -417,27 +418,69 @@ export function stepTowMissiles(
       m.vy = (m.vy / newSpeed) * speed
       m.vz = (m.vz / newSpeed) * speed
     }
-    const nx = m.x + m.vx * dt
-    const ny = m.y + m.vy * dt
-    const nz = m.z + m.vz * dt
+    const px = m.x
+    const py = m.y
+    const pz = m.z
+    const nx = px + m.vx * dt
+    const ny = py + m.vy * dt
+    const nz = pz + m.vz * dt
+    const sx = nx - px
+    const sy = ny - py
+    const sz = nz - pz
     m.x = nx
     m.y = ny
     m.z = nz
-    let resolved = false
+    // Sweep the whole step against the target sphere. At 300 m/s a TOW covers
+    // several metres per frame, so checking only the end point would let it
+    // tunnel straight through a small threat.
+    let targetTime = -1
     if (target) {
       const reach = target.radius + TOW_HIT_PAD
-      const d = Math.hypot(target.x - m.x, target.y - m.y, target.z - m.z)
-      if (d <= reach) {
-        onImpact?.({ x: m.x, y: m.y, z: m.z, targetId: m.id, damage: m.damage, hit: true })
-        resolved = true
+      const fx = px - target.x
+      const fy = py - target.y
+      const fz = pz - target.z
+      const a = sx * sx + sy * sy + sz * sz
+      const b = 2 * (fx * sx + fy * sy + fz * sz)
+      const c = fx * fx + fy * fy + fz * fz - reach * reach
+      if (a > 1e-12) {
+        const disc = b * b - 4 * a * c
+        if (disc >= 0) {
+          const root = Math.sqrt(disc)
+          const enter = (-b - root) / (2 * a)
+          const exit = (-b + root) / (2 * a)
+          if (exit >= 0 && enter <= 1) targetTime = enter >= 0 ? enter : 0
+        }
+      } else if (c <= 0) {
+        targetTime = 0
       }
     }
-    if (!resolved && m.y <= ground(m.x, m.z)) {
-      onImpact?.({ x: m.x, y: ground(m.x, m.z), z: m.z, targetId: m.id, damage: m.damage, hit: false })
+    // Find where the segment first crosses the terrain as well, so a hill
+    // cannot be skipped between frames.
+    const startGround = ground(px, pz)
+    const endGround = ground(nx, nz)
+    let groundTime = -1
+    if (py <= startGround) {
+      groundTime = 0
+    } else if (ny <= endGround) {
+      const drop = py - startGround - (ny - endGround)
+      groundTime = drop > 1e-9 ? (py - startGround) / drop : 1
+      groundTime = Math.min(1, Math.max(0, groundTime))
+    }
+    let resolved = false
+    if (targetTime >= 0 && (groundTime < 0 || targetTime <= groundTime)) {
+      const hx = px + sx * targetTime
+      const hy = py + sy * targetTime
+      const hz = pz + sz * targetTime
+      onImpact?.({ x: hx, y: hy, z: hz, targetId: m.id, damage: m.damage, hit: true })
+      resolved = true
+    } else if (groundTime >= 0) {
+      const hx = px + sx * groundTime
+      const hz = pz + sz * groundTime
+      onImpact?.({ x: hx, y: ground(hx, hz), z: hz, targetId: m.id, damage: m.damage, hit: false })
       resolved = true
     }
     if (!resolved && m.age >= m.life) {
-      onImpact?.({ x: m.x, y: m.y, z: m.z, targetId: m.id, damage: m.damage, hit: false })
+      onImpact?.({ x: nx, y: ny, z: nz, targetId: m.id, damage: m.damage, hit: false })
       resolved = true
     }
     if (!resolved) {
@@ -649,10 +692,14 @@ export class LandVehicle {
     state.missiles -= 1
     state.cooldownRemaining = spec.cooldown
     if (state.missiles <= 0) state.reloadRemaining = spec.reload
-    craft.local(TMP_MUZZLE, spec.muzzle[0], spec.muzzle[1], spec.muzzle[2])
-    const speed = spec.speed
+    const [mx, my, mz] = spec.muzzle
+    craft.local(TMP_MUZZLE, mx, my, mz)
     const [dx, dy, dz] = spec.direction
-    TMP_DIR.set(dx, dy, dz).normalize()
+    // The tube turns with the turret and hull, so derive its world direction
+    // from the same mount transform that positions the muzzle.
+    craft.local(TMP_TIP, mx + dx, my + dy, mz + dz)
+    TMP_DIR.copy(TMP_TIP).sub(TMP_MUZZLE).normalize()
+    const speed = spec.speed
     return {
       id: targetId,
       x: TMP_MUZZLE.x,

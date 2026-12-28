@@ -434,11 +434,13 @@ test('Bradley twin TOW launcher fires, cools down, empties and reloads from stow
   bradley.updateSecondaryWeapons(0.06)
   assert.equal(state.cooldownRemaining, 0)
 
-  // Rotating the turret swings the launcher and its missile launch point.
+  // Rotating the turret swings the launcher and its missile launch point,
+  // and the missile leaves along the tube's new bearing rather than world -Z.
   bradley.turretYaw = Math.PI / 2
   const second = bradley.fireTow(mount, 12, 50, 2, -90)
   assert.ok(second, 'second tube fires after the cooldown')
   assert.ok(second.x > 1.4, `turret traverse moves the launcher to x=${second.x}`)
+  assert.ok(second.vx > 290 && Math.abs(second.vz) < 10, `launch velocity follows turret, got ${second.vx}, ${second.vz}`)
   assert.equal(state.missiles, 0)
   assert.equal(state.reloadRemaining, spec.reload)
 
@@ -452,6 +454,20 @@ test('Bradley twin TOW launcher fires, cools down, empties and reloads from stow
   assert.equal(state.reloadRemaining, 0)
   assert.equal(state.missiles, 2)
   assert.ok(bradley.fireTow(mount, 14, 0, 0, 0), 'reloaded launcher fires again')
+
+  // A rotated hull carries the launcher and its launch velocity with it.
+  const turned = new LandVehicle('m2-bradley')
+  turned.place(0, 0, Math.PI / 2)
+  turned.step(dt, { thrust: 0, turn: 0 }, flat())
+  const turnedMissile = turned.fireTow(
+    { local: (out, x, y, z) => turned.turretLocal(out, x, y, z) },
+    15,
+    100,
+    2,
+    0,
+  )
+  assert.ok(turnedMissile, 'turned Bradley fires')
+  assert.ok(turnedMissile.vx > 290 && Math.abs(turnedMissile.vz) < 10, `launch velocity follows hull, got ${turnedMissile.vx}, ${turnedMissile.vz}`)
 
   // Non-Bradley vehicles have no launcher to fire or advance.
   const humvee = new LandVehicle('humvee')
@@ -507,6 +523,16 @@ test('TOW missiles home onto a locked threat with a capped turn rate and apply w
   assert.equal(groundShots.length, 0)
   assert.equal(groundHits[0].hit, false)
   assert.equal(groundHits[0].y, 0)
+
+  // A fast frame step can cover more ground than a small threat is wide;
+  // the swept segment must still catch a pass-through hit.
+  const fast = [makeMissile({ id: 7, y: 2.2, vy: 0, targetX: 0, targetY: 2.2, targetZ: -2 })]
+  const fastHits = []
+  stepTowMissiles(fast, 1 / 30, [{ id: 7, x: 0, y: 2.2, z: -2, radius: 0.9 }], () => -100, (impact) => fastHits.push(impact))
+  assert.equal(fast.length, 0, 'swept hit removes the missile')
+  assert.equal(fastHits.length, 1)
+  assert.equal(fastHits[0].hit, true)
+  assert.ok(fastHits[0].z > -3.5 && fastHits[0].z <= -0.5, `impact lies on the swept segment, z=${fastHits[0].z}`)
 
   // A missile that misses or outlives its fuel burns out at its flight limit.
   const expired = [makeMissile({ id: 0, x: 0, y: 500, z: 0, vx: 0, vy: 0, vz: -300, life: 0.02, targetY: 500, targetZ: -1000 })]

@@ -476,8 +476,10 @@ async function launch() {
     } else {
       landVehicle.turretLocal(autoMuzzle, spec.muzzle[0], spec.muzzle[1], spec.muzzle[2])
       const dir = fallbackDir ?? landVehicle.turretDirection(new Vector3(), ...spec.direction).toArray()
+      // Without a lock, fly level down the bore instead of steering 900 m
+      // toward a point far below the terrain.
       tx = autoMuzzle.x + dir[0] * spec.range
-      ty = autoMuzzle.y + dir[1] * spec.range
+      ty = autoMuzzle.y
       tz = autoMuzzle.z + dir[2] * spec.range
     }
     const missile = landVehicle.fireTow(forestGunMount, target?.id ?? 0, tx, ty, tz)

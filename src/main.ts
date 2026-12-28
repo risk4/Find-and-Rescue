@@ -268,10 +268,7 @@ async function launch() {
   const hud = forest
     ? null
     : new Hud({
-        resume: () => {
-          controls.setSuspended(false)
-          canvas.focus({ preventScroll: true })
-        },
+        menu: () => returnToSeaMenu(),
         restart: () => restartGame(),
         pause: () => controls.togglePause(),
         camera: () => {
@@ -830,8 +827,8 @@ async function launch() {
     }
   }
 
-  function restartGame() {
-    hud!.closeSummary(false)
+  /** Reset the sea mission while keeping the player's selected craft and settings. */
+  function resetSeaMission() {
     controls.clearInput()
     run++
     clearMissionViews()
@@ -864,8 +861,22 @@ async function launch() {
     torpedoView.update(torpedoes.shots)
     resetGuns()
     hud!.reset()
+  }
+
+  /** Leave the finished mission and return to the main menu with a fresh mission ready. */
+  function returnToSeaMenu() {
+    hud!.closeSummary(false)
+    resetSeaMission()
     controls.requireStart()
     notify('Misi siap · tekan Mulai untuk memulai', 3000)
+  }
+
+  /** Replay immediately from the summary dialog without a stop at the main menu. */
+  function restartGame() {
+    hud!.closeSummary(false)
+    resetSeaMission()
+    controls.startPreparedMission()
+    notify('Misi baru dimulai · semoga berhasil', 2400)
   }
 
   function restartForest() {

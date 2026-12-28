@@ -80,8 +80,8 @@ export interface MissionSummary {
 }
 
 export interface HudActions {
-  /** Called after the summary dialog closes without restarting. */
-  resume?: () => void
+  /** Called when the player returns to the main menu from the mission summary. */
+  menu?: () => void
   /** Called when the player asks to start a fresh mission. */
   restart?: () => void
   /** Toggle pause and return the resulting paused state. */
@@ -264,7 +264,7 @@ export class Hud {
   private readonly summaryTime = el('summary-time')
   private readonly summaryKills = el('summary-kills')
   private readonly summaryVerdict = el('summary-verdict')
-  private readonly summaryResume = el<HTMLButtonElement>('summary-resume')
+  private readonly summaryMenu = el<HTMLButtonElement>('summary-menu')
   private readonly summaryRestart = el<HTMLButtonElement>('summary-restart')
   private readonly actions: HudActions
   private readonly live = new LiveAnnouncer()
@@ -348,15 +348,15 @@ export class Hud {
       if (e.code !== 'Escape') return
       if (this.summaryVisible) {
         e.preventDefault()
-        this.closeSummary()
-        this.actions.resume?.()
+        this.closeSummary(false)
+        this.actions.menu?.()
         return
       }
       if (!this.panel.hidden) this.toggleHelp(false)
     })
-    this.summaryResume.addEventListener('click', () => {
-      this.closeSummary()
-      this.actions.resume?.()
+    this.summaryMenu.addEventListener('click', () => {
+      this.closeSummary(false)
+      this.actions.menu?.()
     })
     this.summaryRestart.addEventListener('click', () => {
       this.closeSummary(false)
@@ -365,7 +365,7 @@ export class Hud {
     this.summary.addEventListener('keydown', (e) => {
       // Keep keyboard focus inside the modal dialog.
       if (e.code === 'Tab') {
-        const first = this.summaryResume
+        const first = this.summaryMenu
         const last = this.summaryRestart
         if (e.shiftKey && document.activeElement === first) {
           e.preventDefault()
@@ -560,7 +560,7 @@ export class Hud {
     this.summaryVisible = true
     this.summaryRestart.focus({ preventScroll: true })
     this.announce(
-      `${title}. ${this.summaryText.textContent} Waktu misi ${formatMissionTime(stats.seconds)}. Tekan Main lagi untuk memulai misi baru.`,
+      `${title}. ${this.summaryText.textContent} Waktu misi ${formatMissionTime(stats.seconds)}. Pilih Main lagi untuk memulai misi baru atau Menu Utama untuk kembali ke menu utama.`,
       false,
     )
   }

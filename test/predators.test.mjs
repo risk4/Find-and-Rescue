@@ -487,7 +487,7 @@ test('Summary, restart and predator UI copy stay present in the Indonesian shell
     'summary-time',
     'summary-kills',
     'summary-verdict',
-    'summary-resume',
+    'summary-menu',
     'summary-restart',
     'start-screen',
     'start-title',
@@ -496,8 +496,11 @@ test('Summary, restart and predator UI copy stay present in the Indonesian shell
     assert.ok(html.includes(`id="${id}"`), `missing summary element #${id}`)
   }
   assert.ok(html.includes('aria-modal="true"'))
-  assert.ok(html.includes('Lanjutkan'))
-  assert.ok(html.includes('Main lagi'))
+  const summary = html.match(/<section id="summary"[\s\S]*?<\/section>/)?.[0] ?? ''
+  assert.ok(summary, 'sea summary markup is present')
+  assert.match(summary, /id="summary-menu">Menu Utama</)
+  assert.match(summary, /id="summary-restart">Main lagi</)
+  assert.doesNotMatch(summary, /Lanjutkan|summary-resume/)
   assert.ok(html.includes('Mulai'))
   assert.ok(html.includes('Ringkasan misi'))
   assert.ok(html.includes('hiu, pterosaurus, dan spinosaurus'))
@@ -511,14 +514,22 @@ test('Summary, restart and predator UI copy stay present in the Indonesian shell
   assert.match(main, /rescueEvents\.some\(\(e\) => e\.type === 'home'\)/)
   assert.match(main, /hud\.showSummary\(/)
   assert.match(main, /controls\.setSuspended\(true\)/)
+  assert.match(main, /menu: \(\) => returnToSeaMenu\(\)/)
+  assert.match(main, /function returnToSeaMenu\(/)
   assert.match(main, /function restartGame\(/)
   assert.match(main, /controls\.requireStart\(\)/)
+  assert.match(main, /controls\.startPreparedMission\(\)/)
   assert.match(main, /run\+\+/)
   assert.match(main, /missionSeed\(0x6a09e667\)/)
   assert.match(main, /missionSeed\(0xbb67ae85\)/)
   assert.match(main, /sound\.pterosaur\('attack'/)
   assert.match(main, /sound\.spinosaurus\('dead'/)
   assert.match(hud, /class="eyebrow"|Ringkasan misi/)
+  assert.match(hud, /summaryMenu = el<HTMLButtonElement>\('summary-menu'\)/)
+  assert.match(hud, /this\.summaryMenu\.addEventListener\('click',[\s\S]*?this\.actions\.menu\?\.\(\)/)
+  assert.match(hud, /this\.closeSummary\(false\)[\s\S]*?this\.actions\.menu\?\.\(\)/)
+  assert.doesNotMatch(hud, /actions\.resume|summary-resume|summaryResume/)
+  assert.match(controls, /startPreparedMission\(\)/)
   assert.match(controls, /setSuspended\(suspended: boolean\)/)
   assert.match(controls, /get paused\(\)[\s\S]*this\.suspended/)
   assert.ok(total >= 5)

@@ -214,6 +214,7 @@ export class Controls {
   private readonly resetView: () => void
   private readonly toggleView: () => CameraMode = () => 'chase'
   private readonly wakeView: () => void
+  private readonly beginMission: () => void = () => {}
 
   private readonly encounterSwitch = document.querySelector<HTMLInputElement>('#encounters')!
   private readonly autoFireSwitch = document.querySelector<HTMLInputElement>('#autofire')!
@@ -338,6 +339,11 @@ export class Controls {
     this.drawUntil = performance.now() + 690
   }
 
+  /** Hide the landing/start screen and begin the prepared mission immediately. */
+  startPreparedMission() {
+    this.beginMission()
+  }
+
   /** Toggle manual pause from the Space key or HUD pause button. */
   togglePause() {
     this.stopped = !this.stopped
@@ -423,7 +429,7 @@ export class Controls {
         location.reload()
       }
     })
-    startButton.addEventListener('click', () => {
+    const startPreparedMission = () => {
       this.startLocked = false
       setLandingAmbient(false)
       startScreen.hidden = true
@@ -431,7 +437,9 @@ export class Controls {
       canvas.focus({ preventScroll: true })
       sound.unlock()
       wake()
-    })
+    }
+    this.beginMission = startPreparedMission
+    startButton.addEventListener('click', startPreparedMission)
     let landingNight = false
     for (const thumb of document.querySelectorAll<HTMLCanvasElement>('[data-env-thumb]')) {
       const kind = thumb.dataset.envThumb === 'forest' ? 'forest' : 'sea'

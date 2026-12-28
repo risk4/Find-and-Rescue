@@ -99,4 +99,12 @@ test('HUD weapon selector buttons and main loop drive the Bradley loadout', () =
   assert.match(main, /landVehicle\.fireTow\(/)
   assert.match(main, /landVehicle\.updateSecondaryWeapons\(dt\)/)
   assert.match(main, /selectWeapon: \(weapon\) => \{\s*selectForestWeapon\(weapon\)/)
+  // Only the selected Bradley weapon fires in auto-fire; TOW is not fired
+  // alongside the guns just because a target is heavy.
+  assert.match(main, /selectedWeapon === 'primary'\s*\?\s*forestGun\?\.spec/)
+  assert.match(main, /selectedWeapon === 'primary' && forestGun/)
+  assert.match(main, /selectedWeapon === 'secondary' && forestSecondaryGun/)
+  assert.match(main, /selectedWeapon === 'tow' && towSpec/)
+  assert.doesNotMatch(main, /selectedWeapon === 'tow' \|\| heavy/)
+  assert.ok(forestHud.includes('Tembak otomatis senjata terpilih'))
 })

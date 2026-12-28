@@ -1226,13 +1226,19 @@ async function launch() {
           let turretEngaged = false
           if (turretReady && landVehicle.turret) {
             if (controls.autoFire) {
-              const primarySpec = forestGun?.spec ?? forestSecondaryGun?.spec
-              if (primarySpec) {
+              // Auto-fire controls only the weapon selected by the player.
+              const activeSpec =
+                selectedWeapon === 'primary'
+                  ? forestGun?.spec
+                  : selectedWeapon === 'secondary'
+                    ? forestSecondaryGun?.spec
+                    : towSpec
+              if (activeSpec) {
                 landVehicle.turretLocal(
                   autoMuzzle,
-                  primarySpec.muzzle[0],
-                  primarySpec.muzzle[1],
-                  primarySpec.muzzle[2],
+                  activeSpec.muzzle[0],
+                  activeSpec.muzzle[1],
+                  activeSpec.muzzle[2],
                 )
                 const pick = pickTarget(
                   {
@@ -1240,8 +1246,8 @@ async function launch() {
                     y: autoMuzzle.y,
                     z: autoMuzzle.z,
                     heading: landVehicle.heading,
-                    speed: primarySpec.speed,
-                    range: primarySpec.range,
+                    speed: activeSpec.speed,
+                    range: activeSpec.range,
                     arc: landVehicle.turret.arc,
                   },
                   forestThreats!.list,
@@ -1253,21 +1259,15 @@ async function launch() {
                   turretEngaged = true
                   const error = landVehicle.traverseTurret(pick.fire.dir, dt)
                   if (Math.abs(error) <= TURRET_ALIGNMENT) {
-                    if (forestGun) {
+                    if (selectedWeapon === 'primary' && forestGun) {
                       primaryFiring = true
                       primaryAim = pick.fire.dir
-                    }
-                    if (forestSecondaryGun) {
+                    } else if (selectedWeapon === 'secondary' && forestSecondaryGun) {
                       secondaryFiring = true
                       secondaryAim = pick.fire.dir
-                    }
-                    if (towSpec) {
+                    } else if (selectedWeapon === 'tow' && towSpec) {
                       const lock = nearestTowTarget(pick.fire.dir, towSpec.range, targets)
-                      if (lock) {
-                        const kind = targets.find((t) => t.id === lock.id)?.kind
-                        const heavy = kind === 'giant' || kind === 'bear' || kind === 'tiger'
-                        if (selectedWeapon === 'tow' || heavy) launchForestTow(lock)
-                      }
+                      if (lock) launchForestTow(lock)
                     }
                   }
                 } else {
@@ -1298,7 +1298,7 @@ async function launch() {
             landVehicle.turretDirection(autoAim, bore[0], bore[1], bore[2])
             secondaryAim = [autoAim.x, autoAim.y, autoAim.z]
           }
-          if (canManualTow && !forestTowHeld && towSpec) {
+          if (!turretEngaged && canManualTow && !forestTowHeld && towSpec) {
             const bore = towSpec.direction
             landVehicle.turretDirection(autoAim, bore[0], bore[1], bore[2])
             const dir = [autoAim.x, autoAim.y, autoAim.z]

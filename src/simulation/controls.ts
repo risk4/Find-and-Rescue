@@ -581,7 +581,7 @@ export class Controls {
       notify(
         this.autoFire
           ? this.forestMode
-            ? 'Tembak otomatis aktif · kendaraan tempur membidik ancaman hutan dari segala arah · Q tembak manual · 1/2/3 pilih senjata'
+            ? 'Tembak otomatis aktif · senjata terpilih membidik ancaman hutan dari segala arah · Q tembak manual · 1/2/3 pilih senjata'
             : this.armed
               ? 'Tembak otomatis aktif · senapan dan torpedo membidik hiu, pterosaurus, dan spinosaurus yang mengancam · Q tembak manual'
               : 'Tembak otomatis aktif · model penyelamat tanpa senjata, pilih model tempur untuk memakainya'

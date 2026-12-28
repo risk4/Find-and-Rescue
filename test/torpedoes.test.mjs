@@ -54,8 +54,8 @@ test('Torpedo renderer loads the supplied MK XII GLB and aligns it with flight d
   const oriented = orientTorpedo(model)
   oriented.updateMatrixWorld(true)
   const size = new Box3().setFromObject(oriented).getSize(new Vector3())
-  assert.ok(Math.abs(size.z - 4.5) < 1e-6, `length ${size.z}`)
-  assert.ok(Math.abs(size.x - 0.396) < 1e-6, `diameter ${size.x}`)
+  assert.ok(Math.abs(size.z - 5.1) < 1e-6, `length ${size.z}`)
+  assert.ok(Math.abs(size.x - (0.44 * 5.1) / 5) < 1e-6, `diameter ${size.x}`)
   const noseWorld = nose.getWorldPosition(new Vector3())
   assert.ok(noseWorld.z > 0, 'the +X nose points along +Z')
 
@@ -66,4 +66,16 @@ test('Torpedo renderer loads the supplied MK XII GLB and aligns it with flight d
   assert.ok(Math.abs(marker.position.z - 3) < 1e-6)
   view.update([])
   assert.equal(marker.visible, false)
+
+  // Flight direction rotates the wrapper, never the normalized model's axis fix.
+  const loaded = new Object3D()
+  loaded.add(new Mesh(new BoxGeometry(5, 0.44, 0.44)))
+  const flight = new TorpedoView()
+  flight.template = orientTorpedo(loaded)
+  flight.update([{ x: 0, y: 0, z: 0, vx: 1, vy: 0, vz: 0 }])
+  const flying = flight.group.children[0]
+  flying.updateMatrixWorld(true)
+  const flyingSize = new Box3().setFromObject(flying).getSize(new Vector3())
+  assert.ok(Math.abs(flyingSize.x - 5.1) < 1e-5, `long axis along flight: ${flyingSize.x}`)
+  assert.ok(Math.abs(flyingSize.z - (0.44 * 5.1) / 5) < 1e-5, `body across flight: ${flyingSize.z}`)
 })

@@ -1,8 +1,10 @@
 import type { Sea } from '../ocean/spectrum.ts'
 import type { TracerTarget } from '../simulation/guns.ts'
 import { randomStream, TAU } from '../simulation/math.ts'
+import { difficultySettings, type Difficulty } from './difficulty.ts'
+import { EEL_TARGET_LIFT, eelTargetParts, type EelStyle } from './eel-shape.ts'
 
-export type EelStyle = 'monster' | 'realistic'
+export { eelTargetParts, eelVisibleSamples, type EelStyle } from './eel-shape.ts'
 export type EelState = 'swim' | 'attack' | 'retreat' | 'dead' | 'gone'
 export type EelObserver = { kind: 'boat' | 'helicopter'; x: number; z: number }
 export type EelEvent =
@@ -19,25 +21,26 @@ export interface Eel {
 }
 
 const HEALTH = 14
-const PARTS = [
-  { x: 0, y: 0.12, z: -0.65, r: 0.92 },
-  { x: 0, y: 0.08, z: 1.3, r: 0.78 },
-  { x: 0, y: 0.02, z: 3.8, r: 0.67 },
-  { x: 0, y: -0.02, z: 6.3, r: 0.52 },
-  { x: 0, y: -0.02, z: 9.0, r: 0.36 },
-  { x: 0, y: 0, z: 12.5, r: 0.18 },
-]
 
 /** Large sea eels hunt only the active boat or helicopter; victims are never considered. */
 export class Eels {
   readonly eels: Eel[] = []
   readonly style: EelStyle
   private readonly rand: () => number
+  private readonly difficulty: Difficulty
   private readonly targetList: TracerTarget[] = []
   private clock = 0
+  private elapsed = 0
+  private extraSpawned = 0
 
-  constructor(seed: number, count = 1, style: EelStyle = 'monster') {
+  constructor(
+    seed: number,
+    count = 1,
+    style: EelStyle = 'monster',
+    difficulty: Difficulty = 'standard',
+  ) {
     this.style = style
+    this.difficulty = difficulty
     this.rand = randomStream(seed)
     for (let i = 0; i < count; i++) {
       const a = this.rand() * TAU
@@ -55,6 +58,10 @@ export class Eels {
   update(dt: number, observer: EelObserver, sea: Pick<Sea, 'height'>): EelEvent[] {
     const events: EelEvent[] = []
     this.clock += Math.max(0, dt)
+    if (dt > 0) {
+      this.elapsed += dt
+      this.spawnEscalation(observer)
+    }
     for (const eel of this.eels) {
       eel.hitFlash = Math.max(0, eel.hitFlash - dt)
       if (eel.state === 'gone') continue
@@ -89,12 +96,50 @@ export class Eels {
     this.targetList.length = 0
     for (const eel of this.eels) {
       if (eel.state === 'dead' || eel.state === 'gone') continue
-      const baseY = sea.height(eel.x, eel.z) - 0.05
+      const baseY = sea.height(eel.x, eel.z) + EEL_TARGET_LIFT
       const s = Math.sin(eel.heading), c = Math.cos(eel.heading)
-      for (const p of PARTS) this.targetList.push({ kind: 'eel', id: eel.id,
-        x: eel.x + p.x * c - p.z * s, y: baseY + p.y, z: eel.z + p.x * s + p.z * c, radius: p.r })
+      for (const p of eelTargetParts) {
+        this.targetList.push({
+          kind: 'eel',
+          id: eel.id,
+          x: eel.x + p.localX * c - p.localZ * s,
+          y: baseY + p.localY,
+          z: eel.z + p.localX * s + p.localZ * c,
+          radius: p.radius,
+        })
+      }
     }
     return events
+  }
+
+  // Eels are dedicated craft hunters, so late-mission pressure directly
+  // increases the number of threats chasing the boat or helicopter.
+  private spawnEscalation(observer: EelObserver) {
+    const { eelInterval: interval, eelCap: cap } = difficultySettings[this.difficulty]
+    const desired = Math.min(cap, Math.floor(this.elapsed / interval))
+    while (this.extraSpawned < desired) {
+      const id = this.eels.length
+      const angle = this.rand() * TAU
+      const radius = 105 + this.rand() * 65
+      const x = observer.x + Math.sin(angle) * radius
+      const z = observer.z - Math.cos(angle) * radius
+      this.eels.push({
+        kind: 'eel',
+        id,
+        x,
+        z,
+        vx: 0,
+        vz: 0,
+        heading: Math.atan2(observer.x - x, -(observer.z - z)),
+        speed: 4,
+        state: 'swim',
+        stateTime: 0,
+        health: HEALTH,
+        deadTime: 0,
+        hitFlash: 0,
+      })
+      this.extraSpawned++
+    }
   }
 
   isAlive(id: number) { const eel = this.eels.find(e => e.id === id); return !!eel && !['dead', 'gone', 'retreat'].includes(eel.state) }

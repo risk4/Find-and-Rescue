@@ -583,8 +583,10 @@ export class Pterosaurs {
         kind: 'pterosaur', id, x, y: cruise, z, vx: 0, vy: 0, vz: 0,
         heading: Math.atan2(observer.x - x, -(observer.z - z)),
         speed: 8.5 + this.rand() * 2, state: 'roam', stateTime: 0,
-        targetKind: id % 2 && observer.kind === 'boat' ? 'boat' : 'victim',
-        targetIndex: this.victims.length ? this.victims.findIndex((v) => !v.saved && !v.lost) : -1,
+        // Reinforcements hunt the active rescue craft directly, so late-mission
+        // pressure on both the boat and the helicopter keeps climbing.
+        targetKind: observer.kind,
+        targetIndex: -1,
         cruise, cruiseSpeed: 12, health: MAX_HEALTH,
         attackDelay: 4 + this.rand() * 5, attackCount: 0,
         wanderAngle: angle + Math.PI, wanderRadius: 55 + this.rand() * 40,

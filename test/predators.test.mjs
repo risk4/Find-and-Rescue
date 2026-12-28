@@ -14,6 +14,16 @@ import {
   spinosaurusVisibleSamples,
 } from '../src/rescue/spinosauruses.ts'
 import {
+  Eels,
+  eelTargetParts,
+  eelVisibleSamples,
+} from '../src/rescue/eels.ts'
+import {
+  eelDorsalProfile,
+  eelPectoralProfile,
+  eelTailProfile,
+} from '../src/rescue/eel-shape.ts'
+import {
   spinosaurusSailProfile,
   spinosaurusSections,
   spinosaurusTailSections,
@@ -565,4 +575,74 @@ test('Imported Spinosaurus model swims with its lower half below the waterline',
   assert.match(view, /const modelScale = scaleOceanThreatModel\(model, 13\.5\)/)
   assert.match(view, /const swimDepth = model\.size\.y \* modelScale \* 0\.5/)
   assert.match(view, /imported\.position\.y = -swimDepth/)
+})
+
+test('Eel visible parts stay inside target volumes for both moray and leviathan styles', () => {
+  for (const style of ['realistic', 'monster']) {
+    const samples = eelVisibleSamples(style)
+    assert.ok(samples.length >= 6)
+    for (const sample of samples) {
+      const covered = eelTargetParts.some((part) => {
+        const d = Math.hypot(
+          sample.localX - part.localX,
+          sample.localY - part.localY,
+          sample.localZ - part.localZ,
+        )
+        return d <= part.radius + 1e-9
+      })
+      assert.ok(covered, `${style} eel ${sample.name} is outside every target volume`)
+    }
+  }
+})
+
+test('Procedural eel view renders distinct moray and leviathan forms with shared sea finish', () => {
+  const view = readFileSync(new URL('../src/rescue/eel-view.ts', import.meta.url), 'utf8')
+  assert.match(view, /finishMaterial\(world\)/)
+  assert.match(view, /yard\.loft\(/)
+  assert.match(view, /applySwimWave/)
+  assert.doesNotMatch(view, /MeshStandardMaterial/)
+
+  const morayPeak = Math.max(...eelDorsalProfile('realistic').map((s) => s.rise))
+  const leviathanPeak = Math.max(...eelDorsalProfile('monster').map((s) => s.rise))
+  assert.ok(leviathanPeak > morayPeak * 2, 'leviathan dorsal fin is much taller than moray ribbon')
+  assert.ok(
+    Math.max(...eelPectoralProfile('monster').map(([, x]) => x)) >
+      Math.max(...eelPectoralProfile('realistic').map(([, x]) => x)),
+  )
+  assert.ok(
+    Math.max(...eelTailProfile('monster').map(([, y]) => y)) >
+      Math.max(...eelTailProfile('realistic').map(([, y]) => y)),
+  )
+})
+
+test('Craft-targeting threats escalate over mission duration for boats and helicopters', () => {
+  assert.ok(difficultySettings.extreme.eelInterval < difficultySettings.standard.eelInterval)
+  assert.ok(difficultySettings.standard.eelInterval < difficultySettings.relaxed.eelInterval)
+  assert.ok(difficultySettings.extreme.eelCap > difficultySettings.relaxed.eelCap)
+
+  // Eels start with 1 and escalate up to eelCap while chasing either craft.
+  for (const kind of ['boat', 'helicopter']) {
+    const eels = new Eels(31, 1, kind === 'boat' ? 'realistic' : 'monster', 'standard')
+    assert.equal(eels.eels.length, 1)
+    advance(eels, { kind, x: 500, z: 500 }, difficultySettings.standard.eelInterval * 2 + 5)
+    assert.equal(eels.eels.length, 3)
+    advance(eels, { kind, x: 500, z: 500 }, difficultySettings.standard.eelInterval * 4)
+    assert.equal(eels.eels.length, 1 + difficultySettings.standard.eelCap)
+  }
+
+  // Pterosaur reinforcements target the active boat or helicopter directly.
+  for (const kind of ['boat', 'helicopter']) {
+    const flock = new Pterosaurs(41, [victim()], 1, 'standard')
+    advance(flock, { kind, x: 400, y: 20, z: 400 }, difficultySettings.standard.pterosaurInterval * 2 + 5)
+    const extras = flock.pterosaurs.slice(1)
+    assert.equal(extras.length, 2)
+    assert.ok(extras.every((p) => p.targetKind === kind))
+  }
+
+  // Spinosaurus reinforcements hunt the boat whenever a boat is active.
+  const spinos = new Spinosauruses(43, [victim()], 1, 'standard')
+  advance(spinos, { kind: 'boat', x: 400, z: 400 }, difficultySettings.standard.spinosaurusInterval * 2 + 5)
+  const extraSpinos = spinos.spinosauruses.slice(1)
+  assert.equal(extraSpinos.length, 2)
+  assert.ok(extraSpinos.every((s) => s.targetKind === 'boat'))
 })

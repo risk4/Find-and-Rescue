@@ -445,8 +445,10 @@ export class Spinosauruses {
       const x = observer.x + Math.sin(angle) * radius
       const z = observer.z - Math.cos(angle) * radius
       const availableVictim = this.victims.some((victim) => !victim.saved && !victim.lost)
+      // When the player is piloting the boat, send Spinosaurus reinforcements
+      // straight at the boat so craft pressure escalates over the mission.
       const targetKind: SpinosaurusTargetKind =
-        availableVictim && id % 2 === 1 ? 'victim' : 'boat'
+        observer.kind === 'boat' || !availableVictim ? 'boat' : 'victim'
       this.spinosauruses.push({
         kind: 'spinosaurus', id, x, z, vx: 0, vz: 0,
         heading: Math.atan2(observer.x - x, -(observer.z - z)),

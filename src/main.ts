@@ -627,7 +627,7 @@ async function launch() {
     pterosaurView = makePterosaurs(world, pterosaurs)
     spinosauruses = new Spinosauruses(missionSeed(0xbb67ae85), rescue.victims, 2, difficulty)
     spinosaurusView = makeSpinosauruses(world, spinosauruses)
-    eels = new Eels(missionSeed(0x3c6ef372), 1, controls.creatureStyle)
+    eels = new Eels(missionSeed(0x3c6ef372), 1, controls.creatureStyle, controls.difficulty)
     eelView = makeEels(world, eels)
     scene.add(
       victimView.group,

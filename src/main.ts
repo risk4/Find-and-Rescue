@@ -1191,7 +1191,10 @@ async function launch() {
               })
             }
           }
-          const targets = forestThreats?.targets() ?? []
+          const targets = (forestThreats?.targets() ?? []).map((target) => {
+            const threat = forestThreats?.list.find((item) => item.id === target.id)
+            return threat ? { ...target, vx: threat.vx, vz: threat.vz } : target
+          })
           if (forestThreats && !forestSummaryShown) {
             const hitRadius = landVehicle.spec.radius
             for (const threat of [...forestThreats.list]) {

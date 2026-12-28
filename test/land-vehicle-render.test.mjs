@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
-import { Box3, Vector3 } from 'three'
+import { Box3, BoxGeometry, Mesh, Vector3 } from 'three'
 import { makeLandVehicle } from '../src/render/land-vehicle.ts'
 import { LandVehicle } from '../src/simulation/land-vehicle.ts'
 
@@ -105,6 +105,23 @@ test('tracked vehicles run their track plates and expose headlamp control', () =
     view.setHeadlights(1)
     view.setHeadlights(0)
   }
+})
+
+test('TOW renderer uses the supplied camouflage-coated missile GLB and aligns its long axis', async () => {
+  const { TOW_MODEL_PATH, orientTowMissile } = await import('../src/render/tow.ts')
+  assert.equal(TOW_MODEL_PATH, 'models/others/camouflage-coated_missiles.glb')
+  assert.ok(existsSync(new URL('../models/others/camouflage-coated_missiles.glb', import.meta.url)))
+  const source = readFileSync(new URL('../src/render/tow.ts', import.meta.url), 'utf8')
+  assert.match(source, /new GLTFLoader\(\)\.loadAsync\(new URL\(TOW_MODEL_PATH, document\.baseURI\)/)
+
+  const missile = new Mesh(new BoxGeometry(0.4, 0.4, 2))
+  missile.position.z = 8
+  const oriented = orientTowMissile(missile)
+  oriented.updateMatrixWorld(true)
+  const size = new Box3().setFromObject(oriented).getSize(new Vector3())
+  assert.ok(Math.abs(size.z - 1.5) < 1e-6, `length ${size.z}`)
+  const center = new Box3().setFromObject(oriented).getCenter(new Vector3())
+  assert.ok(center.length() < 1e-6, `center ${center.toArray()}`)
 })
 
 test('TOW missile view pools markers, follows flight state and points downrange', async () => {

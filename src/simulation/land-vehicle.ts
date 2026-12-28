@@ -346,12 +346,35 @@ const TOW_TURN_RATE = 5.5
 /** Extra collision padding on top of a threat's hit radius, in m. */
 const TOW_HIT_PAD = 0.6
 
+// TOW flight dynamics. The 152 mm, ~19 kg airframe has a wing and fin set
+// sized so the lift it can generate scales with dynamic pressure and is
+// bounded by a structural lateral-acceleration limit. Thrust offsets the
+// quadratic drag at the 300 m/s cruise speed; gravity acts throughout.
+const TOW_GRAVITY = 9.81
+const TOW_AIR_DENSITY = 1.225
+const TOW_MASS = 19
+const TOW_BODY_AREA = Math.PI * 0.076 * 0.076
+const TOW_DRAG_COEFFICIENT = 0.35
+const TOW_DRAG_FACTOR = (0.5 * TOW_AIR_DENSITY * TOW_DRAG_COEFFICIENT * TOW_BODY_AREA) / TOW_MASS
+const TOW_WING_AREA = 0.09
+const TOW_MAX_LIFT_COEFFICIENT = 3.5
+const TOW_LIFT_FACTOR =
+  (0.5 * TOW_AIR_DENSITY * TOW_MAX_LIFT_COEFFICIENT * TOW_WING_AREA) / TOW_MASS
+const TOW_MAX_LATERAL_ACCEL = 900
+const TOW_THRUST_ACCEL = TOW_DRAG_FACTOR * towLauncher.speed * towLauncher.speed
+const TOW_GUIDANCE_GAIN = 30
+const TOW_INDUCED_DRAG = 0.025
+
 export interface TowTargetVolume {
   id: number
   x: number
   y: number
   z: number
   radius: number
+  /** Target velocity for lead guidance; absent targets are treated as stationary. */
+  vx?: number
+  vy?: number
+  vz?: number
 }
 
 export interface TowImpact {
@@ -392,32 +415,108 @@ export function stepTowMissiles(
       m.targetY = target.y
       m.targetZ = target.z
     }
-    // Steer the velocity toward the target with a capped turn rate so the
-    // missile can track moving animals but cannot snap around instantly.
-    const speed = Math.hypot(m.vx, m.vy, m.vz) || 1
-    let dx = m.targetX - m.x
-    let dy = m.targetY - m.y
-    let dz = m.targetZ - m.z
-    const dist = Math.hypot(dx, dy, dz)
-    if (dist > 0.001) {
-      dx /= dist
-      dy /= dist
-      dz /= dist
-      const wx = dx * speed - m.vx
-      const wy = dy * speed - m.vy
-      const wz = dz * speed - m.vz
-      const wlen = Math.hypot(wx, wy, wz)
-      const maxDelta = TOW_TURN_RATE * dt * speed
-      const scale = wlen > maxDelta ? maxDelta / wlen : 1
-      m.vx += wx * scale
-      m.vy += wy * scale
-      m.vz += wz * scale
-      // Keep the speed constant regardless of steering.
-      const newSpeed = Math.hypot(m.vx, m.vy, m.vz) || 1
-      m.vx = (m.vx / newSpeed) * speed
-      m.vy = (m.vy / newSpeed) * speed
-      m.vz = (m.vz / newSpeed) * speed
+    // Integrate forces rather than snapping the velocity onto the line of
+    // sight. Guidance lift is perpendicular to the airflow, so fins turn the
+    // velocity vector toward the target without changing speed; the missile
+    // airframe is aerodynamically stable and keeps its nose along that
+    // velocity vector. Lift is limited by dynamic pressure and fin authority,
+    // while gravity and drag act continuously.
+    const speed = Math.hypot(m.vx, m.vy, m.vz)
+    const ux = speed > 1e-6 ? m.vx / speed : 0
+    const uy = speed > 1e-6 ? m.vy / speed : 0
+    const uz = speed > 1e-6 ? m.vz / speed : -1
+    let ax = 0
+    let ay = -TOW_GRAVITY
+    let az = 0
+    let lateralApplied = 0
+    if (speed > 1e-6) {
+      let dx = m.targetX - m.x
+      let dy = m.targetY - m.y
+      let dz = m.targetZ - m.z
+      const dist = Math.hypot(dx, dy, dz)
+      if (dist > 0.001) {
+        // Lead a moving target using the constant-speed intercept solution.
+        // This is the low-cost equivalent of selecting the future aim point
+        // that a missile at its current airspeed can reach.
+        if (target) {
+          const tvx = target.vx ?? 0
+          const tvy = target.vy ?? 0
+          const tvz = target.vz ?? 0
+          const targetSpeedSq = tvx * tvx + tvy * tvy + tvz * tvz
+          const a = targetSpeedSq - speed * speed
+          const b = 2 * (dx * tvx + dy * tvy + dz * tvz)
+          const c = dist * dist
+          const discriminant = b * b - 4 * a * c
+          if (Math.abs(a) < 1e-6) {
+            const time = b < -1e-6 ? -c / b : 0
+            if (time > 0 && time < 6) {
+              dx += tvx * time
+              dy += tvy * time
+              dz += tvz * time
+            }
+          } else if (discriminant >= 0) {
+            const root = Math.sqrt(discriminant)
+            const t0 = (-b - root) / (2 * a)
+            const t1 = (-b + root) / (2 * a)
+            const time = t0 > 0 && t1 > 0 ? Math.min(t0, t1) : Math.max(t0, t1, 0)
+            if (time > 0 && time < 6) {
+              dx += tvx * time
+              dy += tvy * time
+              dz += tvz * time
+            }
+          }
+        }
+        const aimDistance = Math.hypot(dx, dy, dz) || 1
+        dx /= aimDistance
+        dy /= aimDistance
+        dz /= aimDistance
+        // Component of the desired line-of-sight perpendicular to velocity.
+        const alongTarget = dx * ux + dy * uy + dz * uz
+        const ex = dx - ux * alongTarget
+        const ey = dy - uy * alongTarget
+        const ez = dz - uz * alongTarget
+        // Trim the component of gravity perpendicular to the flight path.
+        const gravityAlong = -TOW_GRAVITY * uy
+        const gx = -gravityAlong * ux
+        const gy = -TOW_GRAVITY - gravityAlong * uy
+        const gz = -gravityAlong * uz
+        let lx = TOW_GUIDANCE_GAIN * speed * ex - gx
+        let ly = TOW_GUIDANCE_GAIN * speed * ey - gy
+        let lz = TOW_GUIDANCE_GAIN * speed * ez - gz
+        const alongLift = lx * ux + ly * uy + lz * uz
+        lx -= alongLift * ux
+        ly -= alongLift * uy
+        lz -= alongLift * uz
+        // Aerodynamic lift rises with v^2; the structural cap keeps hard
+        // steering from becoming an instantaneous snap at extreme speeds.
+        const liftLimit = Math.min(
+          TOW_MAX_LATERAL_ACCEL,
+          TOW_TURN_RATE * speed,
+          TOW_LIFT_FACTOR * speed * speed,
+        )
+        const cmdMag = Math.hypot(lx, ly, lz)
+        if (cmdMag > 1e-9) {
+          const scale = cmdMag > liftLimit ? liftLimit / cmdMag : 1
+          lx *= scale
+          ly *= scale
+          lz *= scale
+          lateralApplied = cmdMag * scale
+        }
+        ax += lx
+        ay += ly
+        az += lz
+      }
+      const drag = TOW_DRAG_FACTOR * speed * speed
+      const inducedDrag = TOW_INDUCED_DRAG * lateralApplied
+      const thrust = m.age <= m.life ? TOW_THRUST_ACCEL : 0
+      const axial = thrust - drag - inducedDrag
+      ax += axial * ux
+      ay += axial * uy
+      az += axial * uz
     }
+    m.vx += ax * dt
+    m.vy += ay * dt
+    m.vz += az * dt
     const px = m.x
     const py = m.y
     const pz = m.z
@@ -436,11 +535,19 @@ export function stepTowMissiles(
     let targetTime = -1
     if (target) {
       const reach = target.radius + TOW_HIT_PAD
-      const fx = px - target.x
-      const fy = py - target.y
-      const fz = pz - target.z
-      const a = sx * sx + sy * sy + sz * sz
-      const b = 2 * (fx * sx + fy * sy + fz * sz)
+      // Sweep in relative coordinates so fast-moving threats cannot cross the
+      // missile between frames without registering a hit.
+      const tvx = target.vx ?? 0
+      const tvy = target.vy ?? 0
+      const tvz = target.vz ?? 0
+      const fx = px - (target.x - tvx * dt)
+      const fy = py - (target.y - tvy * dt)
+      const fz = pz - (target.z - tvz * dt)
+      const rx = sx - tvx * dt
+      const ry = sy - tvy * dt
+      const rz = sz - tvz * dt
+      const a = rx * rx + ry * ry + rz * rz
+      const b = 2 * (fx * rx + fy * ry + fz * rz)
       const c = fx * fx + fy * fy + fz * fz - reach * reach
       if (a > 1e-12) {
         const disc = b * b - 4 * a * c

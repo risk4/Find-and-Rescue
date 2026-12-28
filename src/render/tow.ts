@@ -1,5 +1,6 @@
 import {
   AdditiveBlending,
+  Box3,
   Color,
   ConeGeometry,
   CylinderGeometry,
@@ -12,10 +13,31 @@ import {
   SphereGeometry,
   Vector3,
 } from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { TowMissile } from '../simulation/land-vehicle.ts'
+
+export const TOW_MODEL_PATH = 'models/others/camouflage-coated_missiles.glb'
+const TOW_MODEL_LENGTH = 1.5
 
 const forward = new Vector3(0, 0, 1)
 const direction = new Vector3()
+
+/** Centers the imported missile, puts its long axis on +Z and scales it to 1.5 m. */
+export function orientTowMissile(source: Object3D, targetLength = TOW_MODEL_LENGTH) {
+  source.updateMatrixWorld(true)
+  const bounds = new Box3().setFromObject(source)
+  const size = bounds.getSize(new Vector3())
+  const longest = Math.max(size.x, size.y, size.z)
+  if (!Number.isFinite(longest) || longest < 0.01) throw new Error('Invalid TOW model bounds')
+  const center = bounds.getCenter(new Vector3())
+  source.position.sub(center)
+  const oriented = new Group()
+  if (size.x >= size.y && size.x >= size.z) oriented.rotation.y = -Math.PI / 2
+  else if (size.y > size.x && size.y > size.z) oriented.rotation.x = Math.PI / 2
+  oriented.scale.setScalar(targetLength / longest)
+  oriented.add(source)
+  return oriented
+}
 
 const MAX_TRAIL_SEGMENTS = 96
 const TRAIL_LIFE = 0.9
@@ -50,6 +72,7 @@ export class TowMissileView {
   /** Fading exhaust trail and backblast smoke, drawn behind the missile markers. */
   readonly trailGroup = new Group()
   private readonly markers: Object3D[] = []
+  private template: Object3D | null = null
   private readonly bodyGeometry: CylinderGeometry
   private readonly noseGeometry: ConeGeometry
   private readonly glowGeometry: SphereGeometry
@@ -113,15 +136,43 @@ export class TowMissileView {
     for (let i = 0; i < MAX_TRAIL_SEGMENTS; i++) this.trail.setColorAt(i, this.trailColor)
     this.trail.instanceColor?.setUsage(DynamicDrawUsage)
     this.trailGroup.add(this.trail)
+    if (typeof document !== 'undefined') void this.loadModel()
+  }
+
+  private async loadModel() {
+    try {
+      const gltf = await new GLTFLoader().loadAsync(new URL(TOW_MODEL_PATH, document.baseURI).href)
+      this.template = orientTowMissile(gltf.scene)
+      this.template.name = 'tow-glb'
+      for (const marker of this.markers) this.installModel(marker)
+      this.bodyGeometry.dispose()
+      this.noseGeometry.dispose()
+      this.bodyMaterial.dispose()
+      this.noseMaterial.dispose()
+    } catch (error) {
+      console.error(`Unable to load TOW model: ${TOW_MODEL_PATH}`, error)
+    }
+  }
+
+  private installModel(marker: Object3D) {
+    if (!this.template) return
+    const fallback = marker.getObjectByName('tow-fallback')
+    if (fallback) marker.remove(fallback)
+    const model = this.template.clone(true)
+    model.name = 'tow-glb-instance'
+    marker.add(model)
   }
 
   private createMarker(): Object3D {
     const marker = new Group()
+    const fallback = new Group()
+    fallback.name = 'tow-fallback'
     const body = new Mesh(this.bodyGeometry, this.bodyMaterial)
-    marker.add(body)
+    fallback.add(body)
     const nose = new Mesh(this.noseGeometry, this.noseMaterial)
     nose.position.z = 0.92
-    marker.add(nose)
+    fallback.add(nose)
+    marker.add(fallback)
     const glow = new Mesh(this.glowGeometry, this.glowMaterial)
     glow.position.z = -0.72
     glow.scale.set(1, 1, 1.35)
@@ -129,6 +180,7 @@ export class TowMissileView {
     const flame = new Mesh(this.flameGeometry, this.flameMaterial)
     flame.position.z = -1.14
     marker.add(flame)
+    this.installModel(marker)
     return marker
   }
 

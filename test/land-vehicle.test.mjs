@@ -492,7 +492,7 @@ test('TOW missiles home onto a locked threat with a capped turn rate and apply w
     targetZ: -100,
     ...overrides,
   })
-  const target = (x = 30, z = -80, radius = 1.3) => [{ id: 7, x, y: 2.2, z, radius }]
+  const target = (x = 30, z = -80, radius = 1.3, vx = 0) => [{ id: 7, x, y: 2.2, z, radius, vx }]
 
   // A hard right-hand target cannot snap the missile around in one step.
   const turning = [makeMissile({ targetX: 80, targetY: 2.2, targetZ: 0 })]
@@ -507,7 +507,7 @@ test('TOW missiles home onto a locked threat with a capped turn rate and apply w
   let targetX = 30
   for (let i = 0; i < 600 && shots.length > 0; i++) {
     targetX -= 0.02
-    stepTowMissiles(shots, dt, target(targetX), () => 0, (impact) => impacts.push(impact))
+    stepTowMissiles(shots, dt, target(targetX, -80, 1.3, -1.2), () => 0, (impact) => impacts.push(impact))
   }
   assert.equal(shots.length, 0, 'missile resolved')
   assert.equal(impacts.length, 1)
@@ -532,7 +532,7 @@ test('TOW missiles home onto a locked threat with a capped turn rate and apply w
   assert.equal(fast.length, 0, 'swept hit removes the missile')
   assert.equal(fastHits.length, 1)
   assert.equal(fastHits[0].hit, true)
-  assert.ok(fastHits[0].z > -3.5 && fastHits[0].z <= -0.5, `impact lies on the swept segment, z=${fastHits[0].z}`)
+  assert.ok(fastHits[0].z > -3.5 && fastHits[0].z <= -0.49, `impact lies on the swept segment, z=${fastHits[0].z}`)
 
   // A missile that misses or outlives its fuel burns out at its flight limit.
   const expired = [makeMissile({ id: 0, x: 0, y: 500, z: 0, vx: 0, vy: 0, vz: -300, life: 0.02, targetY: 500, targetZ: -1000 })]

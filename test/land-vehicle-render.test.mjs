@@ -190,7 +190,6 @@ test('TOW missile view renders a visible exhaust flame, launch smoke and fading 
     targetY: 0,
     targetZ: -100,
   })
-  const meshNames = []
   const trail = view.trailGroup.children[0]
   assert.ok(trail.isInstancedMesh, 'contrail uses one pooled instanced draw')
   assert.equal(trail.count, 0)
@@ -198,26 +197,34 @@ test('TOW missile view renders a visible exhaust flame, launch smoke and fading 
 
   view.launch(-0.88, 2.17, -0.95, 0, 0, -1)
   view.update([shot(-0.9, 2.17, -7)], 1 / 60)
-  assert.ok(trail.count >= 3, 'launch smoke and the first flight segment are drawn')
+  assert.ok(trail.count >= 1, 'the first flight contrail segment is drawn')
   assert.equal(trail.visible, true)
   assert.ok(trail.instanceColor, 'per-segment colours provide the fade')
+  const launchPuffs = view.trailGroup.children.filter((node) => node.isSprite && node.visible)
+  assert.ok(launchPuffs.length >= 8, 'launch smoke and flash use several soft sprite puffs')
 
   // The missile marker itself carries a body, nose, exhaust glow and flame.
   const marker = view.group.children[0]
+  const meshNames = []
+  const spriteNames = []
   marker.traverse((node) => {
-    if (node.isMesh) meshNames.push(node)
+    if (node.isMesh) meshNames.push(node.name)
+    if (node.isSprite) spriteNames.push(node.name)
   })
-  assert.equal(meshNames.length, 4, 'body, nose, glow and flame meshes render the TOW')
+  assert.ok(meshNames.includes('tow-body') && meshNames.includes('tow-nose'), 'fallback tube and nose are present')
+  assert.deepEqual(spriteNames, ['tow-glow', 'tow-flame'], 'soft glow and flame sprites mark the exhaust')
 
   // The contrail outlives the missile briefly, then disappears completely.
   view.update([], 0.5)
-  assert.ok(trail.count >= 2, 'the contrail lingers after impact')
+  assert.ok(trail.count >= 1, 'the contrail lingers after impact')
   view.update([], 2)
   assert.equal(trail.count, 0)
   assert.equal(trail.visible, false)
+  assert.equal(view.trailGroup.children.filter((node) => node.isSprite && node.visible).length, 0)
 
   view.launch(-0.88, 2.17, -0.95, 0, 0, -1)
   view.clear()
   assert.equal(trail.count, 0)
   assert.equal(view.group.children[0].visible, false)
+  assert.equal(view.trailGroup.children.filter((node) => node.isSprite && node.visible).length, 0)
 })

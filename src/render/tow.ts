@@ -1,16 +1,19 @@
 import {
   AdditiveBlending,
   Box3,
+  CanvasTexture,
   Color,
-  ConeGeometry,
   CylinderGeometry,
   DynamicDrawUsage,
   Group,
   InstancedMesh,
   Mesh,
   MeshBasicMaterial,
+  NormalBlending,
   Object3D,
-  SphereGeometry,
+  SRGBColorSpace,
+  Sprite,
+  SpriteMaterial,
   Vector3,
 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
@@ -41,7 +44,50 @@ export function orientTowMissile(source: Object3D, targetLength = TOW_MODEL_LENG
 
 const MAX_TRAIL_SEGMENTS = 96
 const TRAIL_LIFE = 0.9
-const TRAIL_WIDTH = 0.24
+const TRAIL_WIDTH = 0.2
+const MAX_SMOKE_PUFFS = 28
+const MAX_HOT_PUFFS = 16
+
+/** Soft round particle texture: hides the quad edge so puffs never look boxy. */
+function makePuffTexture() {
+  if (typeof document === 'undefined') return null
+  const size = 64
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  const c = size / 2
+  const gradient = ctx.createRadialGradient(c, c, 1, c, c, c)
+  gradient.addColorStop(0, 'rgba(255,255,255,0.95)')
+  gradient.addColorStop(0.38, 'rgba(255,255,255,0.58)')
+  gradient.addColorStop(0.72, 'rgba(255,255,255,0.18)')
+  gradient.addColorStop(1, 'rgba(255,255,255,0)')
+  ctx.fillStyle = gradient
+  ctx.fillRect(0, 0, size, size)
+  const texture = new CanvasTexture(canvas)
+  texture.colorSpace = SRGBColorSpace
+  return texture
+}
+
+/** Fades both ends of each short contrail segment so joints stay seamless. */
+function makeTrailTexture() {
+  if (typeof document === 'undefined') return null
+  const canvas = document.createElement('canvas')
+  canvas.width = 16
+  canvas.height = 64
+  const ctx = canvas.getContext('2d')!
+  const gradient = ctx.createLinearGradient(0, 0, 0, 64)
+  gradient.addColorStop(0, 'rgba(255,255,255,0)')
+  gradient.addColorStop(0.22, 'rgba(255,255,255,0.38)')
+  gradient.addColorStop(0.5, 'rgba(255,255,255,0.9)')
+  gradient.addColorStop(0.78, 'rgba(255,255,255,0.38)')
+  gradient.addColorStop(1, 'rgba(255,255,255,0)')
+  ctx.fillStyle = gradient
+  ctx.fillRect(0, 0, 16, 64)
+  const texture = new CanvasTexture(canvas)
+  texture.colorSpace = SRGBColorSpace
+  return texture
+}
 
 interface TrailSegment {
   ax: number
@@ -62,10 +108,25 @@ interface PreviousPoint {
   z: number
 }
 
+interface Puff {
+  sprite: Sprite
+  material: SpriteMaterial
+  vx: number
+  vy: number
+  vz: number
+  age: number
+  life: number
+  size: number
+  grow: number
+  opacity: number
+  drag: number
+  rise: number
+}
+
 /**
- * BGM-71 TOW missiles in flight: a slim tube with a bright warhead nose, an
- * additive exhaust flame and a fading contrail. Pooled meshes keep launches
- * allocation-free, and the launch plume also marks point-blank detonations.
+ * BGM-71 TOW missiles in flight: the imported missile body with a soft exhaust
+ * glow, plus shaded backblast smoke and a fading contrail. Pooled sprites keep
+ * launches allocation-free and avoid opaque additive blobs at the launcher.
  */
 export class TowMissileView {
   readonly group = new Group()
@@ -74,52 +135,52 @@ export class TowMissileView {
   private readonly markers: Object3D[] = []
   private template: Object3D | null = null
   private readonly bodyGeometry: CylinderGeometry
-  private readonly noseGeometry: ConeGeometry
-  private readonly glowGeometry: SphereGeometry
-  private readonly flameGeometry: ConeGeometry
+  private readonly noseGeometry: CylinderGeometry
   private readonly bodyMaterial = new MeshBasicMaterial({ color: 0x83906c, toneMapped: false })
   private readonly noseMaterial = new MeshBasicMaterial({ color: 0xc85d3e, toneMapped: false })
-  private readonly glowMaterial: MeshBasicMaterial
-  private readonly flameMaterial: MeshBasicMaterial
+  private readonly glowMaterial: SpriteMaterial
+  private readonly flameMaterial: SpriteMaterial
+  private readonly puffTexture = makePuffTexture()
   private readonly trailGeometry: CylinderGeometry
   private readonly trailMaterial: MeshBasicMaterial
   private readonly trail: InstancedMesh
   private readonly segments: TrailSegment[] = []
+  private readonly smokePuffs: Puff[]
+  private readonly hotPuffs: Puff[]
   private previous = new WeakMap<TowMissile, PreviousPoint>()
   private readonly dummy = new Object3D()
   private readonly trailColor = new Color()
+  private seed = 0x7f4a7c15
 
   constructor() {
-    this.bodyGeometry = new CylinderGeometry(0.11, 0.11, 1.5, 10)
+    this.bodyGeometry = new CylinderGeometry(0.11, 0.11, 1.5, 12)
     this.bodyGeometry.rotateX(Math.PI / 2)
-    this.noseGeometry = new ConeGeometry(0.11, 0.34, 10)
+    this.noseGeometry = new CylinderGeometry(0.02, 0.11, 0.34, 12)
     this.noseGeometry.rotateX(Math.PI / 2)
-    this.glowGeometry = new SphereGeometry(0.26, 10, 8)
-    this.flameGeometry = new ConeGeometry(0.17, 0.95, 8)
-    this.flameGeometry.rotateX(-Math.PI / 2)
-    this.glowMaterial = new MeshBasicMaterial({
-      color: 0xffb45c,
+    this.glowMaterial = new SpriteMaterial({
+      map: this.puffTexture,
+      color: 0xffc46b,
       toneMapped: false,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.8,
       depthWrite: false,
       fog: false,
       blending: AdditiveBlending,
     })
-    this.glowMaterial.color.setRGB(3.6, 2.1, 0.75)
-    this.flameMaterial = new MeshBasicMaterial({
-      color: 0xffa24a,
+    this.flameMaterial = new SpriteMaterial({
+      map: this.puffTexture,
+      color: 0xff8a3c,
       toneMapped: false,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.85,
       depthWrite: false,
       fog: false,
       blending: AdditiveBlending,
     })
-    this.flameMaterial.color.setRGB(4.8, 2.5, 0.72)
-    this.trailGeometry = new CylinderGeometry(0.5, 0.5, 1, 6)
+    this.trailGeometry = new CylinderGeometry(0.5, 0.5, 1, 8)
     this.trailGeometry.rotateX(Math.PI / 2)
     this.trailMaterial = new MeshBasicMaterial({
+      map: makeTrailTexture(),
       color: 0xffffff,
       toneMapped: false,
       transparent: true,
@@ -136,7 +197,88 @@ export class TowMissileView {
     for (let i = 0; i < MAX_TRAIL_SEGMENTS; i++) this.trail.setColorAt(i, this.trailColor)
     this.trail.instanceColor?.setUsage(DynamicDrawUsage)
     this.trailGroup.add(this.trail)
+    this.smokePuffs = this.makePuffPool(MAX_SMOKE_PUFFS, false)
+    this.hotPuffs = this.makePuffPool(MAX_HOT_PUFFS, true)
     if (typeof document !== 'undefined') void this.loadModel()
+  }
+
+  private makePuffPool(count: number, additive: boolean): Puff[] {
+    const pool: Puff[] = []
+    for (let i = 0; i < count; i++) {
+      const material = new SpriteMaterial({
+        map: this.puffTexture,
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+        blending: additive ? AdditiveBlending : NormalBlending,
+      })
+      const sprite = new Sprite(material)
+      sprite.visible = false
+      sprite.renderOrder = additive ? 4 : 3
+      this.trailGroup.add(sprite)
+      pool.push({
+        sprite,
+        material,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        age: 0,
+        life: 0,
+        size: 0,
+        grow: 1,
+        opacity: 0,
+        drag: 0,
+        rise: 0,
+      })
+    }
+    return pool
+  }
+
+  private rand() {
+    this.seed = (this.seed * 1664525 + 1013904223) >>> 0
+    return this.seed / 4294967296
+  }
+
+  private spawnPuff(
+    pool: Puff[],
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    life: number,
+    size: number,
+    grow: number,
+    color: number,
+    opacity: number,
+    drag: number,
+    rise: number,
+  ) {
+    let puff = pool.find((candidate) => candidate.life <= 0 || candidate.age >= candidate.life)
+    if (!puff) {
+      puff = pool.reduce((oldest, candidate) =>
+        candidate.age / candidate.life > oldest.age / oldest.life ? candidate : oldest,
+      )
+    }
+    puff.vx = vx
+    puff.vy = vy
+    puff.vz = vz
+    puff.age = 0
+    puff.life = life
+    puff.size = size
+    puff.grow = grow
+    puff.opacity = opacity
+    puff.drag = drag
+    puff.rise = rise
+    puff.sprite.position.set(x, y, z)
+    puff.sprite.scale.set(size, size, 1)
+    puff.sprite.visible = true
+    puff.material.color.setHex(color)
+    puff.material.opacity = opacity
   }
 
   private async loadModel() {
@@ -168,17 +310,22 @@ export class TowMissileView {
     const fallback = new Group()
     fallback.name = 'tow-fallback'
     const body = new Mesh(this.bodyGeometry, this.bodyMaterial)
+    body.name = 'tow-body'
     fallback.add(body)
     const nose = new Mesh(this.noseGeometry, this.noseMaterial)
-    nose.position.z = 0.92
+    nose.name = 'tow-nose'
+    nose.position.z = 0.84
     fallback.add(nose)
     marker.add(fallback)
-    const glow = new Mesh(this.glowGeometry, this.glowMaterial)
+    const glow = new Sprite(this.glowMaterial)
+    glow.name = 'tow-glow'
     glow.position.z = -0.72
-    glow.scale.set(1, 1, 1.35)
+    glow.scale.set(0.95, 0.95, 1)
     marker.add(glow)
-    const flame = new Mesh(this.flameGeometry, this.flameMaterial)
-    flame.position.z = -1.14
+    const flame = new Sprite(this.flameMaterial)
+    flame.name = 'tow-flame'
+    flame.position.z = -1.02
+    flame.scale.set(0.72, 0.72, 1)
     marker.add(flame)
     this.installModel(marker)
     return marker
@@ -199,35 +346,76 @@ export class TowMissileView {
     this.segments.push({ ax, ay, az, bx, by, bz, age: 0, life, width, hot })
   }
 
-  /** Records the launch flash, backblast smoke and first contrail at the muzzle. */
+  /** Records soft backblast smoke, a brief warm flash and no opaque launch blob. */
   launch(x: number, y: number, z: number, dx: number, dy: number, dz: number) {
     const length = Math.hypot(dx, dy, dz) || 1
     const ux = dx / length
     const uy = dy / length
     const uz = dz / length
-    // The launcher vents rearward; a wide pale puff plus a hot core make the
-    // shot obvious even when the warhead detonates on a nearby threat.
-    this.addSegment(
-      x - ux * 0.12,
-      y - uy * 0.12 + 0.04,
-      z - uz * 0.12,
-      x - ux * 1.15,
-      y - uy * 1.15 + 0.28,
-      z - uz * 1.15,
-      1.25,
+    // Horizontal perpendicular for a little lateral spread without a solid box.
+    const sideX = -uz
+    const sideZ = ux
+
+    // Posterior vent cloud: several small puffs drift back and up, expanding
+    // and fading like real launch smoke.
+    for (let i = 0; i < 9; i++) {
+      const back = 0.24 + this.rand() * 0.52
+      const sideways = (this.rand() - 0.5) * 0.44
+      const speed = 2.2 + this.rand() * 3.2 + i * 0.14
+      this.spawnPuff(
+        this.smokePuffs,
+        x - ux * back + sideX * sideways,
+        y - uy * back + 0.05 + this.rand() * 0.18,
+        z - uz * back + sideZ * sideways,
+        -ux * speed + sideX * (this.rand() - 0.5) * 1.4,
+        -uy * speed + 0.35 + this.rand() * 0.55,
+        -uz * speed + sideZ * (this.rand() - 0.5) * 1.4,
+        0.8 + this.rand() * 0.7,
+        0.26 + this.rand() * 0.24,
+        1.7 + this.rand() * 1.2,
+        i < 3 ? 0xd8cfbd : 0xa9a79e,
+        0.3 + this.rand() * 0.2,
+        1.7,
+        0.28,
+      )
+    }
+
+    // Short orange flash at the muzzle and in the immediate backblast.
+    for (let i = 0; i < 5; i++) {
+      const back = 0.05 + this.rand() * 0.26
+      this.spawnPuff(
+        this.hotPuffs,
+        x - ux * back,
+        y - uy * back + 0.04,
+        z - uz * back,
+        -ux * (1.6 + this.rand() * 2.8) + sideX * (this.rand() - 0.5),
+        -uy * 2 + 0.25 + this.rand() * 0.35,
+        -uz * (1.6 + this.rand() * 2.8) + sideZ * (this.rand() - 0.5),
+        0.12 + this.rand() * 0.16,
+        0.2 + this.rand() * 0.16,
+        1.2,
+        i === 0 ? 0xffd28a : 0xff9a45,
+        0.68 + this.rand() * 0.2,
+        4,
+        0.1,
+      )
+    }
+    // A tiny forward muzzle glint marks the warhead leaving the tube.
+    this.spawnPuff(
+      this.hotPuffs,
+      x + ux * 0.16,
+      y + uy * 0.16,
+      z + uz * 0.16,
+      ux * 2,
+      uy * 2 + 0.1,
+      uz * 2,
+      0.1,
+      0.24,
+      1.4,
+      0xffc36b,
       0.72,
-      false,
-    )
-    this.addSegment(
-      x - ux * 0.04,
-      y - uy * 0.04 + 0.02,
-      z - uz * 0.04,
-      x - ux * 0.58,
-      y - uy * 0.58 + 0.12,
-      z - uz * 0.58,
-      0.42,
-      0.36,
-      true,
+      3,
+      0,
     )
   }
 
@@ -237,7 +425,35 @@ export class TowMissileView {
     this.previous = new WeakMap()
     this.trail.count = 0
     this.trail.visible = false
+    for (const puff of [...this.smokePuffs, ...this.hotPuffs]) {
+      puff.age = 0
+      puff.life = 0
+      puff.sprite.visible = false
+    }
     for (const marker of this.markers) marker.visible = false
+  }
+
+  private updatePuffs(pool: Puff[], dt: number) {
+    for (const puff of pool) {
+      if (puff.life <= 0 || puff.age >= puff.life) continue
+      puff.age += dt
+      if (puff.age >= puff.life) {
+        puff.sprite.visible = false
+        continue
+      }
+      const t = puff.age / puff.life
+      const slow = Math.exp(-puff.drag * dt)
+      puff.vx *= slow
+      puff.vy = puff.vy * slow + puff.rise * dt
+      puff.vz *= slow
+      const position = puff.sprite.position
+      position.x += puff.vx * dt
+      position.y += puff.vy * dt
+      position.z += puff.vz * dt
+      const size = puff.size * (1 + puff.grow * t)
+      puff.sprite.scale.set(size, size, 1)
+      puff.material.opacity = puff.opacity * Math.pow(1 - t, 1.4)
+    }
   }
 
   update(shots: readonly TowMissile[], dt = 1 / 60) {
@@ -249,6 +465,8 @@ export class TowMissileView {
       if (segment.age < segment.life) this.segments[write++] = segment
     }
     this.segments.length = write
+    this.updatePuffs(this.smokePuffs, step)
+    this.updatePuffs(this.hotPuffs, step)
 
     while (this.markers.length < shots.length) {
       const marker = this.createMarker()
@@ -299,7 +517,7 @@ export class TowMissileView {
       shot.z,
       TRAIL_LIFE,
       TRAIL_WIDTH,
-      true,
+      false,
     )
     previous.x = shot.x
     previous.y = shot.y
@@ -329,9 +547,9 @@ export class TowMissileView {
       this.dummy.updateMatrix()
       this.trail.setMatrixAt(i, this.dummy.matrix)
       if (segment.hot) {
-        this.trailColor.setRGB(3.1 * brightness, 2.05 * brightness, 0.95 * brightness)
+        this.trailColor.setRGB(0.82 * brightness, 0.43 * brightness, 0.16 * brightness)
       } else {
-        this.trailColor.setRGB(1.5 * brightness, 1.32 * brightness, 1.08 * brightness)
+        this.trailColor.setRGB(0.48 * brightness, 0.45 * brightness, 0.4 * brightness)
       }
       this.trail.setColorAt(i, this.trailColor)
     }

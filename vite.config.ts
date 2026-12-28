@@ -37,8 +37,11 @@ function streamTextures(header: string, code: string) {
 // the entry HTML. This keeps builds idempotent without editing the bundle.
 const shellEnd = '<!--\nThe MIT License'
 function sourceShell(html: string) {
-  const cut = html.indexOf(shellEnd)
-  let shell = cut === -1 ? html : html.slice(0, cut)
+  // Git checkouts on Windows may use CRLF; normalize before looking for the
+  // generated bundle marker so old bundles are always stripped.
+  const normalized = html.replace(/\r\n/g, '\n')
+  const cut = normalized.indexOf(shellEnd)
+  let shell = cut === -1 ? normalized : normalized.slice(0, cut)
   shell = shell.replace(/\s*<script type="module" src="\/src\/main\.ts"><\/script>/g, '')
   // Re-resolve the loading image from its source asset so every build picks
   // up the current src/landing/background.png instead of re-inlining old bytes.

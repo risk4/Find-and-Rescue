@@ -95,7 +95,7 @@ const forestHelpHtml = [
   '<ul>',
   '<li><b>W / S</b> Percepat / rem · <b>A / D</b> Kemudi</li>',
   '<li><b>Q</b> Tembak senjata terpilih (tahan) · <b>1 / 2 / 3 / 4</b> Pilih M242 25 mm / M240C 7.62 mm / TOW / semua senjata · <b>X</b> Ganti senjata</li>',
-  '<li><b>V</b> Tembak otomatis senjata terpilih untuk ancaman hutan dari segala arah</li>',
+  '<li><b>V</b> Tembak otomatis senjata terpilih untuk ancaman hutan dari segala arah. Saat otomatis, TOW hanya ditembakkan ke raksasa rimba, beruang, atau harimau.</li>',
   '<li><b>P</b> Ganti kamera POV · <b>R</b> Reset kamera · <b>H</b> Bantuan · <b>Spasi</b> Jeda</li>',
   '<li><b>M</b> Suara · <b>F</b> Layar penuh</li>',
   '</ul>',

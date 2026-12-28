@@ -60,6 +60,7 @@ import {
   forestBounds,
   forestMissionSeconds,
   forestThreatSpecs,
+  isHighValueForestThreat,
 } from './simulation/forest-threats.ts'
 import { Torpedoes } from './simulation/torpedoes.ts'
 import { groundHeight, surfaceDrag, surfaceGrip } from './simulation/terrain.ts'
@@ -1247,6 +1248,13 @@ async function launch() {
           if (turretReady && landVehicle.turret) {
             if (controls.autoFire) {
               // Auto-fire controls only the weapon selected by the player.
+              const autoTowOnly = selectedWeapon === 'tow'
+              // TOW is expensive: when auto-firing it only ever locks high-value
+              // threats, and TOW-only auto-fire ignores packs of weak animals.
+              const autoThreats = autoTowOnly
+                ? forestThreats!.list.filter((threat) => isHighValueForestThreat(threat.kind))
+                : forestThreats!.list
+              const autoTowTargets = targets.filter((target) => isHighValueForestThreat(target.kind))
               const activeSpec =
                 selectedWeapon === 'primary' || allWeapons
                   ? forestGun?.spec ?? forestSecondaryGun?.spec ?? towSpec
@@ -1270,7 +1278,7 @@ async function launch() {
                     range: activeSpec.range,
                     arc: landVehicle.turret.arc,
                   },
-                  forestThreats!.list,
+                  autoThreats,
                   targets,
                 )
                 if (pick.fire) {
@@ -1289,7 +1297,7 @@ async function launch() {
                         secondaryAim = pick.fire.dir
                       }
                       if (towSpec) {
-                        const lock = nearestTowTarget(pick.fire.dir, towSpec.range, targets)
+                        const lock = nearestTowTarget(pick.fire.dir, towSpec.range, autoTowTargets)
                         if (lock) launchForestTow(lock)
                       }
                     } else if (selectedWeapon === 'primary' && forestGun) {
@@ -1299,7 +1307,7 @@ async function launch() {
                       secondaryFiring = true
                       secondaryAim = pick.fire.dir
                     } else if (selectedWeapon === 'tow' && towSpec) {
-                      const lock = nearestTowTarget(pick.fire.dir, towSpec.range, targets)
+                      const lock = nearestTowTarget(pick.fire.dir, towSpec.range, autoTowTargets)
                       if (lock) launchForestTow(lock)
                     }
                   }

@@ -118,6 +118,22 @@ test('HUD weapon selector buttons and main loop drive the Bradley loadout', () =
   assert.match(main, /selectedWeapon === 'secondary' && forestSecondaryGun/)
   assert.match(main, /selectedWeapon === 'tow' && towSpec/)
   assert.match(main, /\/\/ Combined fire only makes sense on a vehicle with at least two weapons\./)
+  // Automatic fire conserves TOW missiles for high-value threats only, while
+  // manual TOW fire still follows the player's aim and target choice.
+  assert.match(main, /isHighValueForestThreat,/)
+  assert.match(main, /const autoTowOnly = selectedWeapon === 'tow'/)
+  assert.match(
+    main,
+    /const autoThreats = autoTowOnly\s*\?\s*forestThreats!\.list\.filter\(\(threat\) => isHighValueForestThreat\(threat\.kind\)\)\s*:\s*forestThreats!\.list/,
+  )
+  assert.match(main, /const autoTowTargets = targets\.filter\(\(target\) => isHighValueForestThreat\(target\.kind\)\)/)
+  assert.equal(
+    (main.match(/nearestTowTarget\(pick\.fire\.dir, towSpec\.range, autoTowTargets\)/g) ?? []).length,
+    2,
+    'both automatic TOW-only and combined fire lock only high-value targets',
+  )
+  assert.match(main, /launchForestTow\(nearestTowTarget\(dir, towSpec\.range, targets\), dir\)/, 'manual TOW fire is not restricted')
   assert.doesNotMatch(main, /selectedWeapon === 'tow' \|\| heavy/)
   assert.ok(forestHud.includes('Tembak otomatis senjata terpilih'))
+  assert.ok(forestHud.includes('Saat otomatis, TOW hanya ditembakkan ke raksasa rimba, beruang, atau harimau'))
 })

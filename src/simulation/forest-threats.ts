@@ -88,6 +88,12 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
 
 export const forestThreatKinds = Object.keys(forestThreatSpecs) as ForestThreatKind[]
 
+/** Expensive TOW missiles in automatic mode are reserved for these targets. */
+export const highValueForestThreatKinds = ['giant', 'bear', 'tiger'] as const
+
+export const isHighValueForestThreat = (kind: string | undefined) =>
+  kind === 'giant' || kind === 'bear' || kind === 'tiger'
+
 export const isForestThreatKind = (value: unknown): value is ForestThreatKind =>
   typeof value === 'string' && value in forestThreatSpecs
 

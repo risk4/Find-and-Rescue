@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { Chase } from '../src/simulation/camera.ts'
 import {
   ForestThreats,
@@ -14,9 +14,9 @@ import {
   waveComposition,
 } from '../src/simulation/forest-threats.ts'
 import { Gun, stepTracers } from '../src/simulation/guns.ts'
-import { Vector3 } from 'three'
+import { AnimationClip, Vector3, VectorKeyframeTrack } from 'three'
 import { LandVehicle } from '../src/simulation/land-vehicle.ts'
-import { makeForestThreatView, paintAlertBadge } from '../src/render/forest-threats.ts'
+import { makeForestThreatView, paintAlertBadge, removeRootMotion } from '../src/render/forest-threats.ts'
 import { groundHeight, trailCenterX } from '../src/simulation/terrain.ts'
 import { pickTarget } from '../src/rescue/autofire.ts'
 
@@ -374,4 +374,31 @@ test('Forest threat warning ring depletes as the creature loses health', () => {
 
   const view = readFileSync(new URL('../src/render/forest-threats.ts', import.meta.url), 'utf8')
   assert.match(view, /updateAlertBadge\(\s*entry\.alert,\s*threat\.maxHealth > 0 \? threat\.health \/ threat\.maxHealth : 0,/)
+})
+
+test('Zombie uses the rigged walking GLB and its walk clip loops in place', () => {
+  const view = readFileSync(new URL('../src/render/forest-threats.ts', import.meta.url), 'utf8')
+  assert.match(view, /url: 'models\/forest-threats\/zombie_walking\.glb'/)
+  assert.match(view, /moveClip: 0/)
+  assert.match(view, /loader\.register\(\(parser\) => new SpecGlossMaterialPlugin\(parser\)\)/)
+  assert.match(view, /removeRootMotion\(clip\)/)
+  assert.doesNotMatch(view, /reachZombieArms|shamble/)
+  assert.ok(existsSync(new URL('../models/forest-threats/zombie_walking.glb', import.meta.url)))
+  assert.ok(!existsSync(new URL('../models/forest-threats/zombie.glb', import.meta.url)))
+
+  const times = new Float32Array([0, 0.5, 1])
+  const hips = new VectorKeyframeTrack('ZombieHips_01.position', times, new Float32Array([
+    -1.5, 82.3, 0,
+    -1.5, 84.3, 40,
+    -1.5, 82.3, 80,
+  ]))
+  const head = new VectorKeyframeTrack('ZombieHead_07.position', times, new Float32Array([0, 2, 0, 0, 2.5, 1, 0, 2, 2]))
+  const clip = new AnimationClip('mixamo.com', 1, [hips, head])
+  removeRootMotion(clip)
+  const walked = clip.tracks[0].values
+  assert.ok(Math.abs(walked[2]) < 1e-5 && Math.abs(walked[5]) < 1e-5 && Math.abs(walked[8]) < 1e-5)
+  for (const [index, expected] of [[1, 82.3], [4, 84.3], [7, 82.3]]) {
+    assert.ok(Math.abs(walked[index] - expected) < 1e-4, 'vertical bob is preserved')
+  }
+  assert.deepEqual([...clip.tracks[1].values], [0, 2, 0, 0, 2.5, 1, 0, 2, 2], 'other bones are untouched')
 })

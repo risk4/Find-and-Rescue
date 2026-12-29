@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { Rescue, total } from '../src/rescue/rescue.ts'
 import {
   Pterosaurs,
@@ -573,18 +573,25 @@ test('Pterosaur view banks into turns and beats its wings with flight state', ()
 
 test('Ocean threat GLBs use unlit textured materials in the lightless sea scene', () => {
   const models = readFileSync(new URL('../src/rescue/ocean-threat-models.ts', import.meta.url), 'utf8')
-  assert.match(models, /KHR_materials_pbrSpecularGlossiness/)
-  assert.match(models, /diffuseTexture/)
-  assert.match(models, /assignTexture\(materialParams, 'map'/)
+  const materials = readFileSync(new URL('../src/render/gltf-spec-gloss.ts', import.meta.url), 'utf8')
+  assert.match(materials, /KHR_materials_pbrSpecularGlossiness/)
+  assert.match(materials, /diffuseTexture/)
+  assert.match(materials, /assignTexture\(materialParams, 'map'/)
+  assert.match(models, /SpecGlossMaterialPlugin/)
   assert.match(models, /useUnlitAssetMaterials\(scene\)/)
   assert.match(models, /new MeshBasicMaterial\(/)
   assert.match(models, /toneMapped: true/)
 })
 
-test('Imported Spinosaurus model swims with its lower half below the waterline', () => {
+test('Replacement Spinosaurus GLB faces forward and swims low in the water', () => {
+  const models = readFileSync(new URL('../src/rescue/ocean-threat-models.ts', import.meta.url), 'utf8')
   const view = readFileSync(new URL('../src/rescue/spinosaurus-view.ts', import.meta.url), 'utf8')
+  assert.match(models, /spinosaurus: \{ file: 'spinosaurus2\.glb', rotationY: Math\.PI \}/)
+  assert.match(models, /scene\.rotation\.y = source\.rotationY/)
+  assert.ok(existsSync(new URL('../models/ocean-threats/spinosaurus2.glb', import.meta.url)))
+  assert.ok(!existsSync(new URL('../models/ocean-threats/spinosaurus.glb', import.meta.url)))
   assert.match(view, /const modelScale = scaleOceanThreatModel\(model, 13\.5\)/)
-  assert.match(view, /const swimDepth = model\.size\.y \* modelScale \* 0\.5/)
+  assert.match(view, /const swimDepth = model\.size\.y \* modelScale \* 0\.24/)
   assert.match(view, /imported\.position\.y = -swimDepth/)
 })
 

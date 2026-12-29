@@ -231,10 +231,10 @@ export function makeSpinosauruses(world: World, spinosauruses: Spinosauruses) {
   const modelReady = loadOceanThreatModel('spinosaurus').then((model) => {
     if (!model) return
     const modelScale = scaleOceanThreatModel(model, 13.5)
-    // The supplied model is authored in a standing pose. Sink the lower half
-    // so the sea surface cuts across the torso while the back, sail, neck and
-    // head stay visible as it swims.
-    const swimDepth = model.size.y * modelScale * 0.5
+    // The low-slung model stands belly-deep in the water: sink the legs, belly
+    // and lower tail so the surface cuts across the torso while the back, sail,
+    // neck and head stay visible as it swims.
+    const swimDepth = model.size.y * modelScale * 0.24
     for (const view of views) {
       const imported = cloneSkinned(model.root) as Group
       imported.position.y = -swimDepth

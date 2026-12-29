@@ -1,19 +1,17 @@
 import {
   Box3,
-  Color,
   Group,
-  LinearSRGBColorSpace,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
-  SRGBColorSpace,
   Vector3,
   type AnimationClip,
   type Material,
   type Object3D,
   type Texture,
 } from 'three'
-import { GLTFLoader, type GLTFLoaderPlugin, type GLTFParser } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { SpecGlossMaterialPlugin } from '../render/gltf-spec-gloss.ts'
 
 export type OceanThreatAsset = 'spinosaurus' | 'pterosaurus'
 
@@ -25,43 +23,12 @@ export type OceanThreatModel = {
 
 const cache = new Map<OceanThreatAsset, Promise<OceanThreatModel | null>>()
 
-// Three.js no longer ships the legacy spec/gloss extension, but the supplied
-// pterosaur GLB still stores its diffuse texture there.
-class SpecGlossMaterialPlugin implements GLTFLoaderPlugin {
-  readonly name = 'KHR_materials_pbrSpecularGlossiness'
-  private readonly parser: GLTFParser
-
-  constructor(parser: GLTFParser) {
-    this.parser = parser
-  }
-
-  getMaterialType(materialIndex: number) {
-    const material = this.parser.json.materials?.[materialIndex]
-    return material?.extensions?.[this.name] ? MeshStandardMaterial : null
-  }
-
-  extendMaterialParams(materialIndex: number, materialParams: Record<string, unknown>) {
-    const material = this.parser.json.materials?.[materialIndex]
-    const extension = material?.extensions?.[this.name]
-    if (!extension) return Promise.resolve()
-    const diffuse = extension.diffuseFactor
-    if (Array.isArray(diffuse)) {
-      materialParams.color = new Color().setRGB(
-        diffuse[0],
-        diffuse[1],
-        diffuse[2],
-        LinearSRGBColorSpace,
-      )
-      materialParams.opacity = diffuse[3] ?? 1
-    }
-    const pending: Promise<unknown>[] = []
-    if (extension.diffuseTexture) {
-      pending.push(
-        this.parser.assignTexture(materialParams, 'map', extension.diffuseTexture, SRGBColorSpace),
-      )
-    }
-    return Promise.all(pending)
-  }
+// Each threat keeps its own GLB under models/ocean-threats. The replacement
+// Spinosaurus is authored facing +Z, so it is turned onto the simulation's -Z
+// forward axis while the scene is centred.
+const threatSources: Record<OceanThreatAsset, { file: string; rotationY: number }> = {
+  spinosaurus: { file: 'spinosaurus2.glb', rotationY: Math.PI },
+  pterosaurus: { file: 'pterosaurus.glb', rotationY: 0 },
 }
 
 // The sea scene renders with custom shader lighting and no Three.js lights, so
@@ -115,10 +82,11 @@ function load(asset: OceanThreatAsset): Promise<OceanThreatModel | null> {
   if (existing) return existing
   if (typeof document === 'undefined') return Promise.resolve(null)
 
+  const source = threatSources[asset]
   const loader = new GLTFLoader()
   loader.register((parser) => new SpecGlossMaterialPlugin(parser))
   const request = loader
-    .loadAsync(new URL(`models/ocean-threats/${asset}.glb`, document.baseURI).href)
+    .loadAsync(new URL(`models/ocean-threats/${source.file}`, document.baseURI).href)
     .then(({ scene, animations }) => {
       useUnlitAssetMaterials(scene)
       scene.updateMatrixWorld(true)
@@ -129,6 +97,7 @@ function load(asset: OceanThreatAsset): Promise<OceanThreatModel | null> {
       }
       const center = bounds.getCenter(new Vector3())
       scene.position.set(-center.x, -bounds.min.y, -center.z)
+      scene.rotation.y = source.rotationY
       scene.updateMatrixWorld(true)
       const orientedBounds = new Box3().setFromObject(scene)
       scene.position.y -= orientedBounds.min.y

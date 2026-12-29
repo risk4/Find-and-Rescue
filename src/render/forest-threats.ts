@@ -26,6 +26,7 @@ import {
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
 import { forestThreatSpecs, type ForestThreat, type ForestThreatKind } from '../simulation/forest-threats.ts'
+import { SpecGlossMaterialPlugin } from './gltf-spec-gloss.ts'
 
 const unitBox = new BoxGeometry(1, 1, 1)
 const unitSphere = new SphereGeometry(1, 10, 8)
@@ -153,7 +154,6 @@ function disposeAlertBadge(badge: AlertBadge) {
 type ModelClip = string | number
 
 type GaitAsset = {
-  kind: 'gallop' | 'shamble'
   /** Gait phase advance in radians per second. */
   rate: number
   /** Vertical body bob amplitude in metres. */
@@ -233,7 +233,7 @@ const threatModelAssets: Partial<Record<ForestThreatKind, ThreatModelAsset>> = {
     moveClip: 0,
     strideSpeed: 0,
     fixedRate: 1,
-    gait: { kind: 'gallop', rate: 12.5, bob: 0.07 },
+    gait: { rate: 12.5, bob: 0.07 },
   },
   tiger: {
     url: 'models/forest-threats/tiger.glb',
@@ -246,12 +246,14 @@ const threatModelAssets: Partial<Record<ForestThreatKind, ThreatModelAsset>> = {
     attackRate: 0.85,
   },
   zombie: {
-    url: 'models/forest-threats/zombie.glb',
+    url: 'models/forest-threats/zombie_walking.glb',
+    // The rigged zombie walks toward +Z; turn it onto the -Z forward axis.
     rotationY: Math.PI,
     height: 1.9,
-    moveClip: null,
-    strideSpeed: 0,
-    gait: { kind: 'shamble', rate: 6.5, bob: 0.035 },
+    moveClip: 0,
+    poseClip: 0,
+    // The walk advances about 0.66 m/s at 1.9 m tall; playback speeds up with ground speed.
+    strideSpeed: 0.66,
   },
 }
 
@@ -319,58 +321,24 @@ function driveGallop(legs: GaitLeg[], beat: number, amount: number) {
   }
 }
 
-const IDENTITY_QUATERNION = new Quaternion()
-const zombieArm = new Quaternion()
-const zombieReach = new Vector3(0.3, -0.86, -0.42).normalize()
-const zombieLeftArm = new Quaternion().setFromUnitVectors(new Vector3(-1, 0, 0), new Vector3(-zombieReach.x, zombieReach.y, zombieReach.z))
-const zombieRightArm = new Quaternion().setFromUnitVectors(new Vector3(1, 0, 0), zombieReach)
-
 /**
- * The zombie GLB is an unrigged T-pose scan. Its arms are rotated forward around
- * the shoulder joints once at load time so it reaches like a proper walker.
+ * Strips the forward travel baked into a walk clip so the animation loops on the
+ * spot while the simulation moves the threat. The linear drift of the hips bone
+ * is subtracted across the clip, which keeps its vertical bob and side sway.
  */
-function reachZombieArms(root: Object3D) {
-  const shoulderX = 19
-  const shoulderY = 3.5
-  const shoulderZ = 141
-  const blendEnd = 33
-  const points = new Vector3()
-  const vertex = new Vector3()
-  root.traverse((node) => {
-    if (!(node instanceof Mesh)) return
-    const position = node.geometry.getAttribute('position')
-    const normal = node.geometry.getAttribute('normal')
-    const tangent = node.geometry.getAttribute('tangent')
-    let changed = false
-    for (let i = 0; i < position.count; i++) {
-      const x = position.getX(i)
-      const ax = Math.abs(x)
-      if (ax <= shoulderX) continue
-      const t = Math.min(1, (ax - shoulderX) / (blendEnd - shoulderX))
-      const weight = t * t * (3 - 2 * t)
-      const side = x < 0 ? -1 : 1
-      zombieArm.slerpQuaternions(IDENTITY_QUATERNION, side < 0 ? zombieLeftArm : zombieRightArm, weight)
-      const pivotX = side * shoulderX
-      points.set(x - pivotX, position.getY(i) - shoulderY, position.getZ(i) - shoulderZ)
-      points.applyQuaternion(zombieArm)
-      position.setXYZ(i, points.x + pivotX, points.y + shoulderY, points.z + shoulderZ)
-      if (normal) {
-        vertex.set(normal.getX(i), normal.getY(i), normal.getZ(i)).applyQuaternion(zombieArm)
-        normal.setXYZ(i, vertex.x, vertex.y, vertex.z)
+export function removeRootMotion(clip: AnimationClip) {
+  for (const track of clip.tracks) {
+    const keys = track.times.length
+    if (keys < 2 || !track.name.endsWith('.position') || !/hips/i.test(track.name)) continue
+    const span = track.times[keys - 1] - track.times[0]
+    if (span <= 0) continue
+    for (let axis = 0; axis < 3; axis++) {
+      const drift = track.values[(keys - 1) * 3 + axis] - track.values[axis]
+      for (let i = 0; i < keys; i++) {
+        track.values[i * 3 + axis] -= (drift * (track.times[i] - track.times[0])) / span
       }
-      if (tangent) {
-        vertex.set(tangent.getX(i), tangent.getY(i), tangent.getZ(i)).applyQuaternion(zombieArm)
-        tangent.setXYZ(i, vertex.x, vertex.y, vertex.z, tangent.getW(i))
-      }
-      changed = true
     }
-    if (!changed) return
-    position.needsUpdate = true
-    if (normal) normal.needsUpdate = true
-    if (tangent) tangent.needsUpdate = true
-    node.geometry.computeBoundingBox()
-    node.geometry.computeBoundingSphere()
-  })
+  }
 }
 
 function part(
@@ -664,7 +632,7 @@ export function makeForestThreatView() {
       fixedRate: asset.fixedRate ?? null,
       attackRate: asset.attackRate ?? 0.3,
       gait: asset.gait ?? null,
-      legs: asset.gait?.kind === 'gallop' ? bindGallop(instance) : [],
+      legs: asset.gait ? bindGallop(instance) : [],
       blend: 0,
     }
   }
@@ -673,11 +641,15 @@ export function makeForestThreatView() {
     if (loading.has(kind) || templates.has(kind)) return
     const asset = threatModelAssets[kind]
     if (!asset || typeof document === 'undefined') return
-    const request = new GLTFLoader()
+    const loader = new GLTFLoader()
+    // The rigged zombie stores its diffuse texture in the legacy spec/gloss extension.
+    loader.register((parser) => new SpecGlossMaterialPlugin(parser))
+    const request = loader
       .loadAsync(new URL(asset.url, document.baseURI).href)
       .then((gltf) => {
         const model = gltf.scene
-        if (kind === 'zombie') reachZombieArms(model)
+        // The mixamo walk carries its own forward travel; drive it from the simulation instead.
+        if (kind === 'zombie') for (const clip of gltf.animations) removeRootMotion(clip)
         model.updateMatrixWorld(true)
         const bounds = new Box3()
         const poseClip = resolveClip(gltf.animations, asset.poseClip)
@@ -826,13 +798,8 @@ export function makeForestThreatView() {
         if (pose.gait) {
           pose.blend += ((moving ? 1 : 0.12) - pose.blend) * Math.min(1, dt * 9)
           const beat = threat.phase * pose.gait.rate
-          if (pose.gait.kind === 'gallop') {
-            driveGallop(pose.legs, beat, pose.blend)
-            entry.visual.rotation.x = Math.sin(beat + 0.6) * 0.03 * pose.blend
-          } else {
-            entry.visual.rotation.z = Math.sin(beat) * 0.07 * pose.blend
-            entry.visual.rotation.x = -0.05 * pose.blend
-          }
+          driveGallop(pose.legs, beat, pose.blend)
+          entry.visual.rotation.x = Math.sin(beat + 0.6) * 0.03 * pose.blend
           bounce = Math.abs(Math.sin(beat)) * pose.gait.bob * pose.blend
         }
       } else {

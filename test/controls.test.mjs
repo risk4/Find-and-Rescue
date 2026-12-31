@@ -135,5 +135,31 @@ test('HUD weapon selector buttons and main loop drive the Bradley loadout', () =
   assert.match(main, /launchForestTow\(nearestTowTarget\(dir, towSpec\.range, targets\), dir\)/, 'manual TOW fire is not restricted')
   assert.doesNotMatch(main, /selectedWeapon === 'tow' \|\| heavy/)
   assert.ok(forestHud.includes('Tembak otomatis senjata terpilih'))
-  assert.ok(forestHud.includes('Saat otomatis, TOW hanya ditembakkan ke raksasa rimba, monster rimba, beruang, atau harimau'))
+  assert.ok(forestHud.includes('Saat otomatis, TOW hanya ditembakkan ke raksasa rimba, monster rimba, beruang, harimau, tank T-90M3, atau Merkava Mark IV'))
+})
+
+test('Forest damage paths tag TOW warheads and tracer rounds so vehicle armour applies', () => {
+  const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
+  // Scripted hits and slow-arms paths carry their weapon family into the simulation.
+  assert.match(main, /forestThreats\.hit\(id, damage, weapon\)/)
+  assert.match(main, /forestThreats\.hit\(target\.id, damage, round\)/)
+  assert.match(main, /hit: \(target, x, y, z, _vx, _vy, _vz, _width, damage, round\)/)
+  assert.match(
+    main,
+    /applyForestThreatHit\(\s*impact\.targetId,\s*impact\.damage,\s*impact\.x,\s*impact\.y,\s*impact\.z,\s*'tow',?\s*\)/,
+    'a direct TOW hit resolves with the TOW armour multiplier',
+  )
+  assert.match(main, /forestThreats\.ram\(threat\.id, damage\)/)
+  // Ramming a tank hurts the player's own vehicle instead of the tank.
+  assert.match(main, /hurtForestVehicle\(crush\)/)
+  assert.match(main, /Menabrak baja tank/)
+  // Armour explanation appears the first time a weapon fails against a tank.
+  assert.match(main, /function showArmorHint\(\)/)
+  assert.match(main, /if \(deflected \|\| event\.weapon === 'autocannon'\) showArmorHint\(\)/)
+  // Only the scripted A-10 finale stays untyped and bypasses armour.
+  assert.match(main, /applyForestThreatHit\(\s*event\.id,\s*1e9,/)
+  // Help copy tells the player which weapons work and how many hits they need.
+  assert.ok(forestHud.includes('2 rudal untuk T-90M3 dan 3 rudal untuk Merkava Mark IV'))
+  assert.ok(forestHud.includes('senapan mesin 7,62 mm (M240C) dan .50 cal (Humvee) memantul'))
+  assert.ok(forestHud.includes('sekitar 250 butir tepat sasaran untuk T-90M3 dan 500 butir untuk Merkava Mark IV'))
 })

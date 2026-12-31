@@ -56,6 +56,13 @@ const materials = {
   reaperHood: new MeshStandardMaterial({ color: 0x161413, roughness: 1 }),
   reaperBone: new MeshStandardMaterial({ color: 0xd8d2c2, roughness: 0.7 }),
   reaperScythe: new MeshStandardMaterial({ color: 0x5b6068, roughness: 0.45, metalness: 0.6 }),
+  rhamphBody: new MeshStandardMaterial({ color: 0xd9d2c4, roughness: 0.9 }),
+  rhamphWing: new MeshStandardMaterial({ color: 0xb9ab92, roughness: 0.95, side: DoubleSide }),
+  rhamphBeak: new MeshStandardMaterial({ color: 0x8a6a45, roughness: 0.8 }),
+  tankGreen: new MeshStandardMaterial({ color: 0x4a5a3a, roughness: 0.85, metalness: 0.25 }),
+  tankTan: new MeshStandardMaterial({ color: 0x8d8674, roughness: 0.85, metalness: 0.2 }),
+  tankTrack: new MeshStandardMaterial({ color: 0x1d1e1a, roughness: 0.95 }),
+  tankDetail: new MeshStandardMaterial({ color: 0x2c2f2a, roughness: 0.7, metalness: 0.35 }),
   eye: new MeshStandardMaterial({ color: 0xff5326, emissive: 0x9c2200, emissiveIntensity: 1.4 }),
 }
 
@@ -175,6 +182,8 @@ type ThreatModelAsset = {
   rotationY: number
   /** Height in metres after scaling; omitted keeps the file's native scale. */
   height?: number
+  /** Uniform scale applied straight to the file, for models better sized by span than height. */
+  scale?: number
   /** Mesh node names to keep from a multi-mesh file; omitted keeps every mesh. */
   meshes?: string[]
   /** Loop played while moving; `null` keeps the mesh still. */
@@ -287,6 +296,35 @@ const threatModelAssets: Partial<Record<ForestThreatKind, ThreatModelAsset>> = {
     // The run cycle covers roughly 4.6 m/s at this height; playback follows ground speed.
     strideSpeed: 4.6,
     attackRate: 1.05,
+  },
+  rhamph: {
+    url: 'models/forest-threats/low-poly_rhamphorhynchus_idle.glb',
+    // The pterosaur faces +Z; turn it onto the -Z forward axis.
+    rotationY: Math.PI,
+    // The file is authored at centimetre scale; 30x gives a ~2.4 m wingspan.
+    scale: 30,
+    // The idle clip already flaps the wings; the same loop keeps playing through a dive.
+    moveClip: 'rhamphoidle.0001',
+    poseClip: 'rhamphoidle.0001',
+    strideSpeed: 0,
+    fixedRate: 1.5,
+  },
+  t90: {
+    url: 'models/forest-threats/russian_t-90m3.glb',
+    // The T-90 faces +Z; turn it onto the -Z forward axis.
+    rotationY: Math.PI,
+    height: 2.4,
+    moveClip: null,
+    strideSpeed: 0,
+  },
+  merkava: {
+    url: 'models/forest-threats/merkava_mark_iv.glb',
+    // The Merkava faces +X; +90 degrees turns it onto the -Z forward axis.
+    rotationY: Math.PI / 2,
+    // The bounds include its tall whip antennas.
+    height: 4,
+    moveClip: null,
+    strideSpeed: 0,
   },
 }
 
@@ -705,6 +743,62 @@ function makeReaper() {
   return { group, legs, arms, rate: 8.5, amplitude: 0.55 }
 }
 
+function makeRhamph() {
+  const group = new Group()
+  const arms: Object3D[] = []
+  // Lightweight flyer built around its centre of mass, since the simulation
+  // positions the whole group at flight altitude.
+  part(group, unitSphere, materials.rhamphBody, 0.22, 0.2, 0.72, 0, 0, 0.05)
+  part(group, unitSphere, materials.rhamphBody, 0.17, 0.17, 0.24, 0, 0.03, -0.48)
+  part(group, unitCone, materials.rhamphBeak, 0.07, 0.78, 0.07, 0, 0, -0.92, -Math.PI / 2)
+  part(group, unitCone, materials.rhamphWing, 0.08, 0.34, 0.08, 0, 0.16, -0.44, 0.5)
+  part(group, unitSphere, materials.rhamphBody, 0.06, 0.06, 0.86, 0, 0, 0.95, -0.08)
+  part(group, unitBox, materials.rhamphWing, 0.34, 0.05, 0.38, 0, 0.02, 1.42, 0, 0, 0.78)
+  part(group, unitSphere, materials.eye, 0.035, 0.035, 0.035, -0.14, 0.08, -0.5)
+  part(group, unitSphere, materials.eye, 0.035, 0.035, 0.035, 0.14, 0.08, -0.5)
+  for (const side of [-1, 1]) {
+    const wing = new Group()
+    wing.position.set(side * 0.16, 0.04, -0.05)
+    const inner = new Mesh(unitBox, materials.rhamphWing)
+    inner.scale.set(0.8, 0.045, 0.5)
+    inner.position.set(side * 0.4, 0, 0)
+    inner.castShadow = true
+    wing.add(inner)
+    const outer = new Mesh(unitBox, materials.rhamphWing)
+    outer.scale.set(0.7, 0.035, 0.32)
+    outer.position.set(side * 1.15, 0, 0.06)
+    outer.rotation.y = side * -0.16
+    outer.castShadow = true
+    wing.add(outer)
+    group.add(wing)
+    arms.push(wing)
+  }
+  return { group, legs: [], arms, rate: 0, amplitude: 0 }
+}
+
+function makeTank(kind: 't90' | 'merkava') {
+  const group = new Group()
+  const hull = kind === 'merkava' ? materials.tankTan : materials.tankGreen
+  const length = kind === 'merkava' ? 6.4 : 6.6
+  const width = kind === 'merkava' ? 3.5 : 3.3
+  part(group, unitBox, hull, width, 0.85, length, 0, 0.82, 0.1)
+  part(group, unitBox, hull, width * 0.86, 0.45, length * 0.86, 0, 1.42, 0.1)
+  for (const side of [-1, 1]) {
+    part(group, unitBox, materials.tankTrack, 0.55, 0.82, length * 1.02, side * (width * 0.5 + 0.06), 0.46, 0.1)
+    part(group, unitBox, materials.tankDetail, 0.32, 0.36, length * 0.82, side * (width * 0.42), 1.72, kind === 'merkava' ? 0.4 : 0.1)
+  }
+  // Sloped turret with a long forward gun and roof machine gun.
+  part(group, unitBox, hull, width * 0.64, 0.62, 2.5, 0, 2.02, -0.25)
+  part(group, unitBox, materials.tankDetail, 1.3, 0.26, 1.3, 0, 2.38, -0.5)
+  part(group, unitCylinder, materials.tankDetail, 0.14, 3.6, 0.14, 0, 2.06, -3.1, Math.PI / 2)
+  part(group, unitCylinder, materials.tankDetail, 0.24, 0.7, 0.24, 0, 2.06, -1.5, Math.PI / 2)
+  if (kind === 'merkava') {
+    part(group, unitCylinder, materials.tankDetail, 0.05, 2.2, 0.05, 0.8, 3.1, 1.4)
+    part(group, unitCylinder, materials.tankDetail, 0.05, 2.0, 0.05, -0.8, 3.0, 1.6)
+  }
+  return { group, legs: [], arms: [], rate: 0, amplitude: 0 }
+}
+
 function build(kind: ForestThreatKind) {
   switch (kind) {
     case 'wolf':
@@ -721,6 +815,12 @@ function build(kind: ForestThreatKind) {
       return makeMonster()
     case 'reaper':
       return makeReaper()
+    case 'rhamph':
+      return makeRhamph()
+    case 't90':
+      return makeTank('t90')
+    case 'merkava':
+      return makeTank('merkava')
   }
 }
 
@@ -858,7 +958,8 @@ export function makeForestThreatView() {
           }
         })
         const holder = new Group()
-        if (asset.height) holder.scale.setScalar(asset.height / size.y)
+        if (asset.scale) holder.scale.setScalar(asset.scale)
+        else if (asset.height) holder.scale.setScalar(asset.height / size.y)
         holder.add(model)
         const orientation = new Group()
         orientation.rotation.y = asset.rotationY
@@ -916,7 +1017,9 @@ export function makeForestThreatView() {
         root.add(ring)
         const alert = createAlertBadge()
         const badge = new Sprite(alert.material)
-        const badgeSize = threat.kind === 'giant' ? 1.35 : threat.kind === 'monster' ? 1.05 : 0.85
+        const isTank = spec.category === 'vehicle'
+        const badgeSize =
+          isTank ? 1.5 : threat.kind === 'giant' ? 1.35 : threat.kind === 'monster' ? 1.05 : 0.85
         badge.scale.set(badgeSize, badgeSize, 1)
         badge.position.y = spec.height + 0.85
         root.add(badge)
@@ -982,17 +1085,27 @@ export function makeForestThreatView() {
           leg.rotation.x = Math.sin(stride + offset) * amp
         })
         entry.arms.forEach((arm, index) => {
+          if (threat.kind === 'rhamph') {
+            // Two wing roots beat symmetrically around the body axis.
+            const side = index === 0 ? -1 : 1
+            const beat = threat.phase * 9
+            arm.rotation.z = side * (0.16 + Math.sin(beat) * 0.55)
+            arm.rotation.x = 0
+            return
+          }
           const base = threat.kind === 'zombie' ? -1.28 : 0
           arm.rotation.x = base + (moving ? Math.sin(stride * 0.5 + index * Math.PI) * 0.14 : Math.sin(time * 5) * 0.08)
         })
         if (moving) bounce = Math.abs(Math.sin(stride)) * (threat.kind === 'giant' ? 0.12 : threat.kind === 'monster' ? 0.09 : 0.05)
+        if (threat.kind === 'rhamph') bounce = Math.sin(threat.phase * 2.6) * 0.14
       }
       updateAlertBadge(
         entry.alert,
         threat.maxHealth > 0 ? threat.health / threat.maxHealth : 0,
       )
       const pulse = 1 + Math.sin(time * 5.2 + threat.phase) * 0.08
-      entry.ring.visible = showMarkers
+      const flying = forestThreatSpecs[threat.kind].hover !== undefined
+      entry.ring.visible = showMarkers && !flying
       entry.badge.visible = showMarkers
       entry.ring.position.y = 0.08 - bounce
       entry.ring.scale.setScalar(entry.radius * 1.15 * pulse)

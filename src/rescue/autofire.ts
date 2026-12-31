@@ -123,7 +123,10 @@ export function threatVelocity(threat: AimEntity): [number, number, number] {
     kind === 'zombie' ||
     kind === 'giant' ||
     kind === 'monster' ||
-    kind === 'reaper'
+    kind === 'reaper' ||
+    kind === 'rhamph' ||
+    kind === 't90' ||
+    kind === 'merkava'
   ) {
     const fallbackX = Math.sin(threat.heading) * threat.speed
     const fallbackZ = -Math.cos(threat.heading) * threat.speed

@@ -39,6 +39,8 @@ export interface GunSpec {
   flash: number
   /** 0 = light machine-gun crack, 1 = heavy automatic-cannon thump. */
   tone: number
+  /** Calibre family carried on its tracers for armoured-target resolution. */
+  roundClass?: 'rifle' | 'heavy-mg' | 'autocannon'
   /** Rounds in the ready magazine or belt before the gun runs dry. Absent means an endless feed. */
   magazine?: number
   /** Reload pause in seconds after the magazine empties; required when `magazine` is set. */
@@ -245,6 +247,7 @@ export const boatSpecs: Record<BoatModelId, BoatSpec> = {
       width: 0.085,
       flash: 0.72,
       tone: 0.28,
+      roundClass: 'heavy-mg',
       casing: {
         port: [0.31, 1.99, -2.78],
         velocity: [4.2, 2.6, 1.4],
@@ -506,6 +509,7 @@ export const helicopterSpecs: Record<HelicopterModelId, HelicopterSpec> = {
       width: 0.09,
       flash: 0.58,
       tone: 0.12,
+      roundClass: 'rifle',
       casing: {
         port: [1.49, 1.99, -0.02],
         velocity: [3.8, 2.5, 1.2],
@@ -592,6 +596,7 @@ export const helicopterSpecs: Record<HelicopterModelId, HelicopterSpec> = {
       width: 0.13,
       flash: 1.35,
       tone: 0.78,
+      roundClass: 'autocannon',
       casing: {
         port: [0.24, 0.98, -2.85],
         velocity: [4.6, 1.6, 1.8],
@@ -678,6 +683,7 @@ export const helicopterSpecs: Record<HelicopterModelId, HelicopterSpec> = {
       width: 0.14,
       flash: 1.5,
       tone: 0.9,
+      roundClass: 'autocannon',
       casing: {
         port: [1.06, 1.54, -2.15],
         velocity: [4.4, 1.9, 1.6],

@@ -2,13 +2,44 @@ import { clamp, randomStream } from './math.ts'
 import { groundHeight } from './terrain.ts'
 import type { TracerTarget } from './guns.ts'
 
-export type ForestThreatKind = 'wolf' | 'bear' | 'tiger' | 'zombie' | 'giant' | 'monster' | 'reaper'
+export type ForestThreatKind =
+  | 'wolf'
+  | 'bear'
+  | 'tiger'
+  | 'zombie'
+  | 'giant'
+  | 'monster'
+  | 'reaper'
+  | 'rhamph'
+  | 't90'
+  | 'merkava'
+
+export type ForestThreatCategory = 'creature' | 'vehicle'
+
+/** Which kinds of threat a forest mission sends in its waves. */
+export type ForestThreatMode = 'creature' | 'vehicle' | 'mixed'
+
+/**
+ * Weapon families that can strike forest threats. Armoured vehicles only yield
+ * to some of them: rifle and heavy machine-gun rounds glance off, autocannon
+ * rounds need sustained bursts and TOW missiles are the dedicated anti-tank arm.
+ */
+export type ForestArmorWeapon = 'rifle' | 'heavy-mg' | 'autocannon' | 'tow' | 'ram'
+
+/**
+ * Damage multipliers for an armoured vehicle threat per weapon family.
+ * Zero means the attack is deflected and leaves the vehicle's health untouched.
+ */
+export type ForestThreatArmor = Record<ForestArmorWeapon, number>
 
 export interface ForestThreatSpec {
   id: ForestThreatKind
   label: string
-  /** Health points; small-arms hits deal 2-4 points depending on calibre. */
+  category: ForestThreatCategory
+  /** Health points; small-arms hits deal 1-3 points depending on calibre. */
   health: number
+  /** Armour multipliers for vehicle threats; absent on creatures, which take full damage. */
+  armor?: ForestThreatArmor
   /** Overland chase speed in metres per second. */
   speed: number
   /** Base integrity damage per successful attack (scaled by difficulty). */
@@ -21,12 +52,21 @@ export interface ForestThreatSpec {
   height: number
   /** Number of creatures spawned together around one pack anchor. */
   pack: number
+  /** Flying threats cruise this many metres above the terrain. */
+  hover?: number
+  /** Armed vehicles stop at attackRange and fire shells at the player. */
+  ranged?: boolean
+  /** Shell travel speed in metres per second, used for time of flight. */
+  shellSpeed?: number
+  /** Blast radius within which a landed shell damages the player vehicle. */
+  blastRadius?: number
 }
 
 export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
   wolf: {
     id: 'wolf',
     label: 'Serigala',
+    category: 'creature',
     health: 34,
     speed: 13.5,
     damage: 0.035,
@@ -39,6 +79,7 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
   bear: {
     id: 'bear',
     label: 'Beruang',
+    category: 'creature',
     health: 105,
     speed: 9.4,
     damage: 0.085,
@@ -51,6 +92,7 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
   tiger: {
     id: 'tiger',
     label: 'Harimau Siberia',
+    category: 'creature',
     health: 72,
     speed: 16.2,
     damage: 0.075,
@@ -63,6 +105,7 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
   zombie: {
     id: 'zombie',
     label: 'Zombie',
+    category: 'creature',
     health: 52,
     speed: 4.8,
     damage: 0.045,
@@ -75,6 +118,7 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
   giant: {
     id: 'giant',
     label: 'Raksasa Rimba',
+    category: 'creature',
     health: 340,
     speed: 5.6,
     damage: 0.17,
@@ -87,6 +131,7 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
   monster: {
     id: 'monster',
     label: 'Monster Rimba',
+    category: 'creature',
     // A hulking clawed brute: slower than a bear, but far tougher and hits harder.
     health: 190,
     speed: 7,
@@ -100,6 +145,7 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
   reaper: {
     id: 'reaper',
     label: 'Malaikat Maut',
+    category: 'creature',
     // A fast, relentless stalker whose scythe lands heavy, frequent blows.
     health: 96,
     speed: 11.6,
@@ -110,18 +156,123 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
     height: 2.35,
     pack: 1,
   },
+  rhamph: {
+    id: 'rhamph',
+    label: 'Rhamphorhynchus',
+    category: 'creature',
+    // A swift winged reptile that shadows the vehicle from above and dives to strike.
+    health: 44,
+    speed: 19.5,
+    damage: 0.045,
+    attackRange: 3.4,
+    attackInterval: 1.05,
+    radius: 1.15,
+    height: 1.15,
+    pack: 2,
+    hover: 5.4,
+  },
+  t90: {
+    id: 't90',
+    label: 'Tank T-90M3',
+    category: 'vehicle',
+    // Main battle tank: closes to cannon range, halts and shells the player.
+    // Two 152 mm TOW warheads (2 x 250) are needed to knock it out; 25/30 mm
+    // autocannon rounds deal two thirds damage, so a long burst is required.
+    health: 500,
+    armor: { rifle: 0, 'heavy-mg': 0, autocannon: 2 / 3, tow: 1, ram: 0 },
+    speed: 8.2,
+    damage: 0.12,
+    attackRange: 92,
+    attackInterval: 3.6,
+    radius: 3,
+    height: 2.4,
+    pack: 1,
+    ranged: true,
+    shellSpeed: 120,
+    blastRadius: 3.8,
+  },
+  merkava: {
+    id: 'merkava',
+    label: 'Merkava Mark IV',
+    category: 'vehicle',
+    // Heavier, longer-ranged tank whose shells hit harder. Three TOW warheads
+    // (3 x 250) are needed, and autocannon rounds only deal half damage.
+    health: 750,
+    armor: { rifle: 0, 'heavy-mg': 0, autocannon: 0.5, tow: 1, ram: 0 },
+    speed: 7.4,
+    damage: 0.15,
+    attackRange: 104,
+    attackInterval: 4,
+    radius: 3.2,
+    height: 3.2,
+    pack: 1,
+    ranged: true,
+    shellSpeed: 135,
+    blastRadius: 3.4,
+  },
+}
+
+/**
+ * Damage a weapon family actually deals to a threat. Creatures have no armour
+ * and take the full hit; armoured vehicles scale it by their armour profile.
+ * Omitting the weapon (scripted kills such as the A-10 finale) bypasses armour.
+ */
+export function forestArmorDamage(spec: ForestThreatSpec, damage: number, weapon?: ForestArmorWeapon) {
+  const base = Math.max(0, damage)
+  if (!spec.armor || !weapon) return base
+  return base * spec.armor[weapon]
 }
 
 export const forestThreatKinds = Object.keys(forestThreatSpecs) as ForestThreatKind[]
+
+export const forestThreatModes: ForestThreatMode[] = ['creature', 'vehicle', 'mixed']
+
+export interface ForestThreatModeSpec {
+  id: ForestThreatMode
+  label: string
+  description: string
+  /** Wording used in the wave-arrival HUD notice. */
+  waveNotice: string
+}
+
+export const forestThreatModeSpecs: Record<ForestThreatMode, ForestThreatModeSpec> = {
+  creature: {
+    id: 'creature',
+    label: 'Makhluk hidup',
+    description: 'Serigala, harimau, zombie, monster, raksasa, dan rhamphorhynchus terbang',
+    waveNotice: 'ancaman hutan mendekat',
+  },
+  vehicle: {
+    id: 'vehicle',
+    label: 'Kendaraan tempur',
+    description: 'Tank T-90M3 dan Merkava Mark IV berlapis baja yang menembaki kendaraan Anda',
+    waveNotice: 'kendaraan tempur mendekat',
+  },
+  mixed: {
+    id: 'mixed',
+    label: 'Campuran',
+    description: 'Makhluk hidup dan kendaraan tempur menyerang bersama',
+    waveNotice: 'ancaman hutan & kendaraan tempur mendekat',
+  },
+}
+
+export const isForestThreatMode = (value: unknown): value is ForestThreatMode =>
+  value === 'creature' || value === 'vehicle' || value === 'mixed'
+
+export const isVehicleForestThreat = (kind: ForestThreatKind) =>
+  forestThreatSpecs[kind].category === 'vehicle'
 
 /** Points earned for eliminating each kind of forest threat. */
 export const forestThreatPoints: Record<ForestThreatKind, number> = {
   wolf: 10,
   zombie: 15,
   tiger: 25,
+  rhamph: 30,
   bear: 35,
   reaper: 45,
   monster: 55,
+  t90: 60,
+  merkava: 75,
   giant: 80,
 }
 
@@ -150,10 +301,15 @@ export function forestRepairCost(integrity: number, fuel: number) {
 }
 
 /** Expensive TOW missiles in automatic mode are reserved for these targets. */
-export const highValueForestThreatKinds = ['giant', 'monster', 'bear', 'tiger'] as const
+export const highValueForestThreatKinds = ['giant', 'monster', 'bear', 'tiger', 't90', 'merkava'] as const
 
 export const isHighValueForestThreat = (kind: string | undefined) =>
-  kind === 'giant' || kind === 'monster' || kind === 'bear' || kind === 'tiger'
+  kind === 'giant' ||
+  kind === 'monster' ||
+  kind === 'bear' ||
+  kind === 'tiger' ||
+  kind === 't90' ||
+  kind === 'merkava'
 
 export const isForestThreatKind = (value: unknown): value is ForestThreatKind =>
   typeof value === 'string' && value in forestThreatSpecs
@@ -179,22 +335,36 @@ export interface ForestThreat {
 }
 
 export interface ForestThreatEvent {
-  type: 'wave' | 'attack' | 'hit' | 'killed'
+  /** `deflected` marks a hit that bounced off vehicle armour without dealing damage. */
+  type: 'wave' | 'attack' | 'hit' | 'killed' | 'deflected'
   kind?: ForestThreatKind
   id?: number
   x: number
   y: number
   z: number
   damage?: number
+  /** Weapon family that resolved the hit, when known. */
+  weapon?: ForestArmorWeapon
   wave?: number
   count?: number
   /** Points awarded to the player when this event is an elimination. */
   points?: number
+  /** True for vehicle cannon shots that resolve when the shell lands. */
+  ranged?: boolean
+  /** Aim point of a ranged shot, in world coordinates. */
+  targetX?: number
+  targetZ?: number
+  /** Blast radius within which a landed shell still hits the player vehicle. */
+  blastRadius?: number
+  /** Seconds the shell takes to reach its aim point. */
+  travel?: number
 }
 
 export const forestBounds = { x: 2000, z: 2000 }
 export const forestMissionSeconds = 300
 export const maxForestThreats = 32
+/** Armoured vehicles are far tougher than creatures, so fewer share the forest. */
+export const maxVehicleThreats = 10
 const maxWaveSize = 24
 
 /** Radius in metres over which a TOW warhead's blast reaches beyond its target. */
@@ -219,20 +389,21 @@ export function forestBlastFalloff(distance: number, radius = forestTowBlastRadi
 // until maxWaveSize, adding reinforcements from the escalation cycle.
 const wavePatterns: ForestThreatKind[][] = [
   ['wolf', 'wolf', 'wolf', 'bear'],
-  ['zombie', 'zombie', 'wolf', 'wolf', 'reaper'],
-  ['tiger', 'tiger', 'reaper', 'wolf', 'zombie', 'bear'],
-  ['giant', 'monster', 'reaper', 'tiger', 'bear', 'wolf', 'zombie'],
-  ['monster', 'monster', 'tiger', 'bear', 'reaper', 'wolf', 'wolf', 'zombie'],
-  ['giant', 'monster', 'tiger', 'bear', 'reaper', 'wolf', 'wolf', 'zombie', 'zombie'],
+  ['zombie', 'zombie', 'rhamph', 'wolf', 'reaper'],
+  ['tiger', 'tiger', 'reaper', 'rhamph', 'wolf', 'bear'],
+  ['giant', 'monster', 'reaper', 'tiger', 'rhamph', 'bear', 'wolf'],
+  ['monster', 'monster', 'tiger', 'bear', 'reaper', 'rhamph', 'rhamph', 'zombie'],
+  ['giant', 'monster', 'tiger', 'bear', 'reaper', 'rhamph', 'wolf', 'wolf', 'zombie'],
 ]
 
 const escalationCycle: ForestThreatKind[] = [
-  'wolf', 'reaper', 'zombie', 'tiger', 'monster', 'bear', 'zombie', 'wolf', 'giant', 'reaper', 'monster', 'tiger',
+  'wolf', 'reaper', 'zombie', 'tiger', 'monster', 'rhamph', 'bear', 'zombie', 'wolf', 'giant', 'reaper', 'monster', 'tiger', 'rhamph',
 ]
 
 /** Largest number of threats allowed to share the forest at mission time t. */
-export function forestThreatCap(elapsedSeconds: number) {
+export function forestThreatCap(elapsedSeconds: number, mode: ForestThreatMode = 'creature') {
   const progress = clamp(elapsedSeconds / forestMissionSeconds, 0, 1)
+  if (mode === 'vehicle') return Math.round(3 + (maxVehicleThreats - 3) * progress)
   return Math.round(8 + (maxForestThreats - 8) * progress)
 }
 
@@ -244,7 +415,7 @@ export function forestWaveInterval(elapsedSeconds: number) {
 
 const wrapAngle = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
 
-export function waveComposition(wave: number): ForestThreatKind[] {
+function creatureWaveComposition(wave: number): ForestThreatKind[] {
   const index = Math.max(1, Math.floor(wave)) - 1
   if (index < wavePatterns.length) return [...wavePatterns[index]]
   const pattern = wavePatterns[index % wavePatterns.length]
@@ -256,6 +427,42 @@ export function waveComposition(wave: number): ForestThreatKind[] {
   return composition
 }
 
+/** Vehicle-only waves grow from a pair of T-90s to a full armoured company. */
+export function vehicleWaveComposition(wave: number): ForestThreatKind[] {
+  const index = Math.max(1, Math.floor(wave)) - 1
+  const size = Math.min(maxVehicleThreats, 2 + index)
+  const composition: ForestThreatKind[] = []
+  for (let i = 0; i < size; i++) {
+    // The opening wave is all T-90s; Merkavas join from the second wave on.
+    composition.push(i % 2 === 0 || index === 0 ? 't90' : 'merkava')
+  }
+  return composition
+}
+
+/** Mixed waves keep the creature growth curve but swap in tanks throughout. */
+export function mixedWaveComposition(wave: number): ForestThreatKind[] {
+  const composition = creatureWaveComposition(wave)
+  const vehicles = Math.max(1, Math.floor(composition.length / 3))
+  for (let i = 0; i < vehicles; i++) {
+    const slot = composition.length - 2 - i * 2
+    if (slot < 0) break
+    composition[slot] = i % 2 === 0 ? 't90' : 'merkava'
+  }
+  return composition
+}
+
+export function waveComposition(wave: number, mode: ForestThreatMode = 'creature'): ForestThreatKind[] {
+  if (mode === 'vehicle') return vehicleWaveComposition(wave)
+  if (mode === 'mixed') return mixedWaveComposition(wave)
+  return creatureWaveComposition(wave)
+}
+
+const restingHeight = (kind: ForestThreatKind, x: number, z: number) => {
+  const ground = groundHeight(x, z)
+  const hover = forestThreatSpecs[kind].hover
+  return hover === undefined ? ground : ground + hover
+}
+
 /** Deterministic forest predator simulation: waves, packs, pursuit and melee attacks. */
 export class ForestThreats {
   readonly list: ForestThreat[] = []
@@ -265,19 +472,26 @@ export class ForestThreats {
   wave = 0
   elapsed = 0
   nextWave = 2.5
+  mode: ForestThreatMode
   private nextId = 1
   private readonly seed: number
   private rng: () => number
   private damageScale: number
 
-  constructor(seed = 0x51f0e57, damageScale = 1) {
+  constructor(seed = 0x51f0e57, damageScale = 1, mode: ForestThreatMode = 'creature') {
     this.seed = seed >>> 0
     this.rng = randomStream(this.seed)
     this.damageScale = Math.max(0.25, Math.min(2.5, damageScale))
+    this.mode = isForestThreatMode(mode) ? mode : 'creature'
   }
 
   get count() {
     return this.list.length
+  }
+
+  /** Choose which threat roster future waves draw from. */
+  setMode(mode: ForestThreatMode) {
+    if (isForestThreatMode(mode)) this.mode = mode
   }
 
   /** Spawn one decorative predator for the landing scene without starting mission waves. */
@@ -288,7 +502,7 @@ export class ForestThreats {
       kind,
       state: 'chase',
       x,
-      y: groundHeight(x, z),
+      y: restingHeight(kind, x, z),
       z,
       heading,
       speed: 0,
@@ -303,8 +517,8 @@ export class ForestThreats {
     return threat
   }
 
-  /** Reset the wave schedule and optionally apply the difficulty for the new mission. */
-  reset(damageScale = this.damageScale) {
+  /** Reset the wave schedule and optionally apply the difficulty and threat roster for the new mission. */
+  reset(damageScale = this.damageScale, mode: ForestThreatMode = this.mode) {
     this.list.length = 0
     this.kills = 0
     this.points = 0
@@ -314,11 +528,12 @@ export class ForestThreats {
     this.nextId = 1
     this.rng = randomStream(this.seed)
     this.damageScale = Math.max(0.25, Math.min(2.5, damageScale))
+    this.mode = isForestThreatMode(mode) ? mode : 'creature'
   }
 
   /** Resolve a close-quarters vehicle impact using the same health/removal rules as gunfire. */
   ram(id: number, damage: number): ForestThreatEvent | null {
-    return this.hit(id, damage)
+    return this.hit(id, damage, 'ram')
   }
 
   /** Discrete hit volumes consumed by the shared tracer sweep. */
@@ -343,7 +558,7 @@ export class ForestThreats {
     if (allowWaves) {
       this.nextWave -= dt
       if (this.nextWave <= 0) {
-        const cap = forestThreatCap(this.elapsed)
+        const cap = forestThreatCap(this.elapsed, this.mode)
         if (this.list.length < cap) {
           this.wave++
           const spawned = this.spawnWave(player, this.wave, cap)
@@ -364,6 +579,7 @@ export class ForestThreats {
 
     for (const threat of this.list) {
       const spec = forestThreatSpecs[threat.kind]
+      const flying = spec.hover !== undefined
       threat.cooldown = Math.max(0, threat.cooldown - dt)
       threat.phase += dt
       const dx = player.x - threat.x
@@ -375,9 +591,10 @@ export class ForestThreats {
         threat.vx = 0
         threat.vz = 0
         if (distance > 0.001) threat.heading = Math.atan2(dx, -dz)
+        if (flying) threat.y = groundHeight(threat.x, threat.z) + spec.hover! * 0.3
         if (threat.cooldown <= 0) {
           threat.cooldown = spec.attackInterval
-          events.push({
+          const event: ForestThreatEvent = {
             type: 'attack',
             kind: threat.kind,
             id: threat.id,
@@ -385,7 +602,17 @@ export class ForestThreats {
             y: threat.y,
             z: threat.z,
             damage: spec.damage * this.damageScale,
-          })
+          }
+          if (spec.ranged) {
+            // Tanks fire a shell at where the vehicle currently is; the shell
+            // takes time to arrive, so a moving target can dodge the blast.
+            event.ranged = true
+            event.targetX = player.x
+            event.targetZ = player.z
+            event.blastRadius = spec.blastRadius ?? 4
+            event.travel = Math.max(0.18, distance / (spec.shellSpeed ?? 150))
+          }
+          events.push(event)
         }
         continue
       }
@@ -400,13 +627,16 @@ export class ForestThreats {
       threat.vz = -Math.cos(threat.heading) * threat.speed
 
       // A light separation pass keeps packs from collapsing into one silhouette.
+      // Flyers pass over the ground traffic instead of shoving it aside.
       let pushX = 0
       let pushZ = 0
       for (const other of this.list) {
         if (other === threat) continue
+        const otherSpec = forestThreatSpecs[other.kind]
+        if (flying || otherSpec.hover !== undefined) continue
         const ox = threat.x - other.x
         const oz = threat.z - other.z
-        const min = spec.radius + forestThreatSpecs[other.kind].radius
+        const min = spec.radius + otherSpec.radius
         const d2 = ox * ox + oz * oz
         if (d2 > 0.0001 && d2 < min * min) {
           const d = Math.sqrt(d2)
@@ -418,27 +648,36 @@ export class ForestThreats {
 
       threat.x = clamp(threat.x + (threat.vx + pushX) * dt, -forestBounds.x, forestBounds.x)
       threat.z = clamp(threat.z + (threat.vz + pushZ) * dt, -forestBounds.z, forestBounds.z)
-      threat.y = groundHeight(threat.x, threat.z)
+      const ground = groundHeight(threat.x, threat.z)
+      threat.y = flying
+        ? ground + spec.hover! + Math.sin(threat.phase * 2.6 + threat.id) * 0.4
+        : ground
     }
     return events
   }
 
-  hit(id: number, damage: number): ForestThreatEvent | null {
+  /**
+   * Apply weapon damage to a threat. Armoured vehicles scale damage by the
+   * attacking weapon family; rounds that cannot penetrate (rifle, heavy MG,
+   * ramming) return a harmless `deflected` event and leave health untouched.
+   * Omit `weapon` only for scripted kills such as the A-10 finale.
+   */
+  hit(id: number, damage: number, weapon?: ForestArmorWeapon): ForestThreatEvent | null {
     const index = this.list.findIndex((threat) => threat.id === id)
     if (index < 0) return null
     const threat = this.list[index]
     const spec = forestThreatSpecs[threat.kind]
-    threat.health -= Math.max(1, damage)
+    const x = threat.x
+    const y = threat.y + spec.height * 0.55
+    const z = threat.z
+    const armored = spec.armor !== undefined && weapon !== undefined
+    const effective = armored ? forestArmorDamage(spec, damage, weapon) : Math.max(1, damage)
+    if (armored && !(effective > 0)) {
+      return { type: 'deflected', kind: threat.kind, id: threat.id, x, y, z, damage: 0, weapon }
+    }
+    threat.health -= effective
     if (threat.health > 0) {
-      return {
-        type: 'hit',
-        kind: threat.kind,
-        id: threat.id,
-        x: threat.x,
-        y: threat.y + spec.height * 0.55,
-        z: threat.z,
-        damage,
-      }
+      return { type: 'hit', kind: threat.kind, id: threat.id, x, y, z, damage: effective, weapon }
     }
     this.list.splice(index, 1)
     this.kills++
@@ -448,10 +687,12 @@ export class ForestThreats {
       type: 'killed',
       kind: threat.kind,
       id: threat.id,
-      x: threat.x,
-      y: threat.y + spec.height * 0.55,
-      z: threat.z,
+      x,
+      y,
+      z,
       points,
+      damage: effective,
+      weapon,
     }
   }
 
@@ -464,8 +705,9 @@ export class ForestThreats {
 
   /**
    * Applies a TOW blast to every other threat inside `radius`, scaling damage
-   * by each creature's distance from the impact. Events are returned nearest
-   * first; `excludeId` skips a target that already took the direct hit.
+   * by each target's distance from the impact. The warhead resolves as a TOW
+   * hit, so armoured vehicles use their TOW armour multiplier. Events are
+   * returned nearest first; `excludeId` skips a target that already took the direct hit.
    */
   blast(x: number, z: number, radius: number, damage: number, excludeId = 0): ForestThreatEvent[] {
     const candidates: { threat: ForestThreat; distance: number }[] = []
@@ -478,14 +720,18 @@ export class ForestThreats {
     candidates.sort((a, b) => a.distance - b.distance || a.threat.id - b.threat.id)
     const events: ForestThreatEvent[] = []
     for (const { threat, distance } of candidates) {
-      const event = this.hit(threat.id, damage * forestBlastFalloff(distance, radius))
+      const event = this.hit(
+        threat.id,
+        damage * forestBlastFalloff(distance, radius),
+        'tow',
+      )
       if (event) events.push(event)
     }
     return events
   }
 
   private spawnWave(player: { x: number; z: number }, wave: number, cap: number) {
-    const pattern = waveComposition(wave)
+    const pattern = waveComposition(wave, this.mode)
     const spawned: ForestThreat[] = []
     const room = Math.min(cap, maxForestThreats) - this.list.length
     let placed = 0
@@ -507,7 +753,7 @@ export class ForestThreats {
         kind,
         state: 'chase',
         x,
-        y: groundHeight(x, z),
+        y: restingHeight(kind, x, z),
         z,
         heading: Math.atan2(player.x - x, -(player.z - z)),
         speed: 0,
@@ -515,7 +761,8 @@ export class ForestThreats {
         vz: 0,
         health: spec.health,
         maxHealth: spec.health,
-        cooldown: 0.2 + this.rng() * 0.5,
+        // Tanks take a beat to lay their gun on a freshly spotted target.
+        cooldown: spec.ranged ? 1.4 + this.rng() * 1.2 : 0.2 + this.rng() * 0.5,
         phase: this.rng() * 10,
       }
       this.list.push(threat)

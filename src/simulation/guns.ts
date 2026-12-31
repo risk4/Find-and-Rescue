@@ -11,6 +11,9 @@ export interface GunCarrier {
   local(out: Vector3, x: number, y: number, z: number): Vector3
 }
 
+/** Calibre family carried on a tracer so armoured targets can resolve hits. */
+export type TracerRound = 'rifle' | 'heavy-mg' | 'autocannon'
+
 export interface Tracer {
   x: number
   y: number
@@ -23,6 +26,8 @@ export interface Tracer {
   width: number
   /** Ballistic damage used by hard targets. Light rounds score one point. */
   damage?: number
+  /** Weapon family of the round; omitted on scripted or legacy tracers. */
+  round?: TracerRound
   /** Quadratic air drag constant in 1/m. */
   drag?: number
   /** Water ricochet can happen only once. */
@@ -225,6 +230,7 @@ export class Gun {
       drag: drag > 0 ? drag : undefined,
       width: spec.width,
       damage: 1 + Math.round(spec.tone * 3),
+      round: spec.roundClass,
       ricochetRoll: this.rand(),
     })
     if (casings) this.eject(craft, casings)
@@ -293,6 +299,9 @@ export type ThreatKind =
   | 'giant'
   | 'monster'
   | 'reaper'
+  | 'rhamph'
+  | 't90'
+  | 'merkava'
 
 /** A target volume that a tracer can strike during a frame. */
 export interface TracerTarget {
@@ -317,6 +326,7 @@ export interface TracerTargets {
     vz: number,
     width: number,
     damage: number,
+    round?: TracerRound,
   ): void
 }
 
@@ -452,7 +462,7 @@ export function stepTracers(
       const hx = oldX + (x - oldX) * targetFraction
       const hy = oldY + (y - oldY) * targetFraction
       const hz = oldZ + (z - oldZ) * targetFraction
-      targets?.hit(hitTarget, hx, hy, hz, t.vx, t.vy, t.vz, t.width, t.damage ?? 1)
+      targets?.hit(hitTarget, hx, hy, hz, t.vx, t.vy, t.vz, t.width, t.damage ?? 1, t.round)
       continue
     }
     if (wetFraction >= 0) {

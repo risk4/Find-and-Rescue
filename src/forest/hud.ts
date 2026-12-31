@@ -102,8 +102,8 @@ export function formatForestProgress(remaining: number, totalSeconds = forestMis
 }
 
 const forestHelpHtml = [
-  `<p>Bertahanlah selama ${forestMissionSeconds / 60} menit di hutan. Semakin lama Anda bertahan, gelombang ancaman semakin besar dan datang lebih cepat. Gerombolan serigala, beruang, harimau Siberia, zombie, malaikat maut, monster rimba, dan raksasa rimba mengejar kendaraan Anda dan menyerang dari jarak dekat. Kendaraan tempur dapat menembak mereka; Ford F-150 tidak bersenjata sehingga harus mengandalkan kecepatan dan jarak.</p>`,
-  '<p>Setiap ancaman yang dieliminasi memberi poin: Serigala 10, Zombie 15, Harimau Siberia 25, Beruang 35, Malaikat Maut 45, Monster Rimba 55, Raksasa Rimba 80. Setelah poin mencapai 100, tombol <b>Bantuan Udara</b> di HUD dapat ditekan untuk memanggil pesawat A-10 Warthog yang mengebom dan menembaki semua ancaman yang tersisa; setiap panggilan menukarkan 100 poin.</p>',
+  `<p>Bertahanlah selama ${forestMissionSeconds / 60} menit di hutan. Semakin lama Anda bertahan, gelombang ancaman semakin besar dan datang lebih cepat. Pilih jenis ancaman hutan lewat tombol Setelan sebelum memulai misi: <b>Makhluk hidup</b> (serigala, beruang, harimau Siberia, zombie, malaikat maut, monster rimba, raksasa rimba, dan rhamphorhynchus terbang), <b>Kendaraan tempur</b> (tank T-90M3 dan Merkava Mark IV), atau <b>Campuran</b>. Makhluk hidup mengejar dan menyerang dari jarak dekat, sedangkan rhamphorhynchus menyerang sambil terbang. Tank kendaraan tempur berhenti di jarak tembak dan menembakkan meriam ke kendaraan Anda; proyektil yang mendarat di dekat kendaraan mengurangi integritas, jadi teruslah bergerak untuk menghindar. Tank T-90M3 dan Merkava Mark IV berlapis baja: senapan mesin 7,62 mm dan .50 cal memantul, meriam 25/30 mm hanya mengikis armor dengan tembakan beruntun panjang, dan TOW adalah senjata anti-tank utama. Ford F-150 tidak bersenjata sehingga harus mengandalkan kecepatan dan jarak.</p>`,
+  '<p>Setiap ancaman yang dieliminasi memberi poin: Serigala 10, Zombie 15, Harimau Siberia 25, Rhamphorhynchus 30, Beruang 35, Malaikat Maut 45, Monster Rimba 55, Tank T-90M3 60, Merkava Mark IV 75, Raksasa Rimba 80. Setelah poin mencapai 100, tombol <b>Bantuan Udara</b> di HUD dapat ditekan untuk memanggil pesawat A-10 Warthog yang mengebom dan menembaki semua ancaman yang tersisa; setiap panggilan menukarkan 100 poin.</p>',
   '<p>Poin yang sama dipakai untuk tombol <b>Perbaikan</b> di HUD: biaya pemulihan integritas dan pengisian ulang bahan bakar mengikuti tingkat kerusakan serta bahan bakar yang hilang (maksimal 80 poin) dan gratis saat keduanya masih penuh. Jika poin belum cukup, hentikan ancaman terlebih dahulu.</p>',
   '<p>Di 5 detik terakhir, pesawat tempur A-10 Warthog datang sebagai bantuan: ia mengebom dan menembaki semua ancaman hutan yang tersisa. Bertahanlah hingga hitungan 05:00 habis untuk memenangkan misi dan melihat ucapan selamat.</p>',
   '<p>Panduan ini dapat dibuka kapan saja lewat <b>Pengaturan → Bantuan</b> atau tombol <b>H</b>.</p>',
@@ -111,13 +111,15 @@ const forestHelpHtml = [
   '<ul>',
   '<li><b>W / S</b> Percepat / rem · <b>A / D</b> Kemudi</li>',
   '<li><b>Q</b> Tembak senjata terpilih (tahan) · <b>1 / 2 / 3 / 4</b> Pilih M242 25 mm / M240C 7.62 mm / TOW / semua senjata · <b>X</b> Ganti senjata</li>',
-  '<li><b>V</b> Tembak otomatis senjata terpilih untuk ancaman hutan dari segala arah. Saat otomatis, TOW hanya ditembakkan ke raksasa rimba, monster rimba, beruang, atau harimau.</li>',
+  '<li><b>V</b> Tembak otomatis senjata terpilih untuk ancaman hutan dari segala arah. Saat otomatis, TOW hanya ditembakkan ke raksasa rimba, monster rimba, beruang, harimau, tank T-90M3, atau Merkava Mark IV.</li>',
   '<li><b>P</b> Ganti kamera POV · <b>R</b> Reset kamera · <b>H</b> Bantuan · <b>Spasi</b> Jeda</li>',
   '<li><b>M</b> Suara · <b>F</b> Layar penuh</li>',
   '</ul>',
   '<p>Selongsong bekas memantul dan menggelinding di jalan atau tanah sebelum berhenti.</p>',
-  '<h3>Kendaraan &amp; cuaca hutan</h3>',
+  '<h3>Kendaraan, ancaman &amp; cuaca hutan</h3>',
   '<ul>',
+  '<li><b>Makhluk hidup</b>, <b>Kendaraan tempur</b>, atau <b>Campuran</b> dapat dipilih lewat tombol Setelan sebelum memulai misi. Tank T-90M3 dan Merkava Mark IV berlapis baja menembaki kendaraan Anda dari jarak jauh; bergeraklah agar proyektilnya meleset.</li>',
+  '<li><b>Baja tank</b>: senapan mesin 7,62 mm (M240C) dan .50 cal (Humvee) memantul tanpa merusak tank, dan menabrakkan kendaraan ke tank justru merusak kendaraan Anda. Meriam 25/30 mm butuh tembakan beruntun panjang (sekitar 250 butir tepat sasaran untuk T-90M3 dan 500 butir untuk Merkava Mark IV). TOW adalah senjata anti-tank utama: 2 rudal untuk T-90M3 dan 3 rudal untuk Merkava Mark IV. Humvee tidak bisa menghancurkan tank, jadi hindari tank atau andalkan Bantuan Udara.</li>',
   '<li><b>Ford F-150</b> cepat tetapi tak bersenjata · <b>Humvee</b>, <b>Lynx KF41</b>, dan <b>M2 Bradley</b> bersenjata.</li>',
   '<li><b>M2 Bradley</b> membawa meriam M242 25 mm (300 butir), senapan mesin koaksial M240C 7,62 mm (800 butir), dan peluncur rudal ganda BGM-71 TOW (2 rudal siap, muat ulang 12 dtk). Pilih senjata dengan tombol 1–4 atau tombol HUD; opsi Semua menembakkan M242, M240C, dan TOW bersamaan. TOW terbang terkendali ke sasaran terkunci.</li>',
   '<li>Amunisi kendaraan tempur terbatas: Humvee 100 butir, Lynx KF41 200 butir, M2 Bradley 300 butir. Jika habis, senjata dimuat ulang otomatis dengan jeda singkat.</li>',

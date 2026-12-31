@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { initialEnvironment } from '../src/simulation/environment.ts'
-import { initialLandVehicle } from '../src/simulation/controls.ts'
+import { initialForestThreatMode, initialLandVehicle } from '../src/simulation/controls.ts'
 
 test('environment URL option selects the requested isolated environment', () => {
   assert.equal(initialEnvironment(new URLSearchParams('environment=forest')), 'forest')
@@ -18,4 +18,13 @@ test('forest vehicle URL option selects a land vehicle and rejects unknown ids',
   // Without a valid override the default F-150 is used, even with no storage.
   assert.equal(initialLandVehicle(new URLSearchParams()), 'f150')
   assert.equal(initialLandVehicle(new URLSearchParams('vehicle=boat')), 'f150')
+})
+
+test('forest threat mode URL option picks creatures, combat vehicles or a mix', () => {
+  assert.equal(initialForestThreatMode(new URLSearchParams('forestThreats=creature')), 'creature')
+  assert.equal(initialForestThreatMode(new URLSearchParams('forestThreats=vehicle')), 'vehicle')
+  assert.equal(initialForestThreatMode(new URLSearchParams('forestThreats=mixed')), 'mixed')
+  // Unknown values fall back to the creature roster.
+  assert.equal(initialForestThreatMode(new URLSearchParams('forestThreats=zombies')), 'creature')
+  assert.equal(initialForestThreatMode(new URLSearchParams()), 'creature')
 })

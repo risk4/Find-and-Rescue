@@ -52,6 +52,8 @@ const crewGun: GunSpec = {
   width: 0.09,
   flash: 0.75,
   tone: 0.3,
+  // Heavy machine-gun rounds bounce off the armour of the T-90 and Merkava.
+  roundClass: 'heavy-mg',
   // One M2A1 ammunition can holds 100 linked .50 BMG rounds, the same ready
   // box load carried by the M1 Abrams for its commander's M2HB.
   magazine: 100,
@@ -76,6 +78,8 @@ const autocannonLynx: GunSpec = {
   width: 0.13,
   flash: 1.4,
   tone: 0.82,
+  // Autocannon rounds are the only gun arm that can wear down vehicle armour.
+  roundClass: 'autocannon',
   // The Lance 2.0 turret's dual-feed MK30-2/ABM keeps 200 rounds ready,
   // matching the 200-round turret magazine of the Puma's MK30-2/ABM.
   magazine: 200,
@@ -100,6 +104,8 @@ const autocannonBradley: GunSpec = {
   width: 0.125,
   flash: 1.3,
   tone: 0.76,
+  // 25 mm rounds chip vehicle armour at reduced damage; a long burst is needed.
+  roundClass: 'autocannon',
   // The Bradley's two ready boxes carry 300 of its 900 25 mm rounds ready to
   // fire (70 AP in one box and 230 HE in the other).
   magazine: 300,
@@ -232,6 +238,8 @@ const coaxM240C: GunSpec = {
   width: 0.055,
   flash: 0.42,
   tone: 0.12,
+  // Rifle-calibre rounds glance off the armour of the T-90 and Merkava.
+  roundClass: 'rifle',
   // The M240C shares the Bradley's 7.62 mm belt feed from stowage; the ready
   // box holds 800 linked rounds (two M13 links' worth from the 2,200 carried).
   magazine: 800,

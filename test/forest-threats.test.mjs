@@ -11,23 +11,34 @@ import {
   forestRepairCost,
   forestRepairFuelCost,
   forestRepairIntegrityCost,
+  forestArmorDamage,
   forestThreatCap,
   forestThreatKinds,
+  forestThreatModeSpecs,
+  forestThreatModes,
   forestThreatPoints,
   forestThreatSpecs,
   forestTowBlastCenter,
   forestTowBlastEdge,
   forestTowBlastRadius,
   forestWaveInterval,
+  isForestThreatMode,
   maxForestThreats,
+  maxVehicleThreats,
   waveComposition,
 } from '../src/simulation/forest-threats.ts'
 import { Gun, stepTracers } from '../src/simulation/guns.ts'
 import { AnimationClip, Vector3, VectorKeyframeTrack } from 'three'
-import { LandVehicle } from '../src/simulation/land-vehicle.ts'
+import {
+  LandVehicle,
+  landVehicleGunSpecs,
+  landVehicleSecondaryGuns,
+  landVehicleTowSpecs,
+} from '../src/simulation/land-vehicle.ts'
 import { makeForestThreatView, paintAlertBadge, removeRootMotion } from '../src/render/forest-threats.ts'
 import { groundHeight, trailCenterX } from '../src/simulation/terrain.ts'
-import { pickTarget } from '../src/rescue/autofire.ts'
+import { pickTarget, threatVelocity } from '../src/rescue/autofire.ts'
+import { createA10StrikePlan } from '../src/simulation/a10-strike.ts'
 
 function advance(threats, seconds, player = { x: 0, z: 0 }) {
   const events = []
@@ -36,24 +47,54 @@ function advance(threats, seconds, player = { x: 0, z: 0 }) {
   return events
 }
 
-test('Forest threat catalog covers beasts, undead, a brute monster and a grim reaper', () => {
-  assert.deepEqual([...forestThreatKinds].sort(), ['bear', 'giant', 'monster', 'reaper', 'tiger', 'wolf', 'zombie'])
+test('Forest threat catalog covers creatures, flying rhamphorhynchus and combat vehicles', () => {
+  assert.deepEqual(
+    [...forestThreatKinds].sort(),
+    ['bear', 'giant', 'merkava', 'monster', 'reaper', 'rhamph', 't90', 'tiger', 'wolf', 'zombie'],
+  )
   for (const kind of forestThreatKinds) {
     const spec = forestThreatSpecs[kind]
     assert.equal(spec.id, kind)
+    assert.ok(spec.category === 'creature' || spec.category === 'vehicle')
     assert.ok(spec.health > 0 && spec.speed > 0 && spec.damage > 0)
     assert.ok(spec.attackRange > 0 && spec.radius > 0 && spec.height > 0)
     assert.ok(spec.pack >= 1)
     assert.ok(spec.label.length > 0)
+    if (spec.category === 'vehicle') {
+      assert.equal(spec.ranged, true)
+      assert.ok(spec.attackRange > 40, `${kind} engages from tank range`)
+      assert.ok(spec.shellSpeed > 0 && spec.blastRadius > 0)
+      assert.ok(spec.armor, `${kind} carries an armour profile`)
+      assert.equal(spec.armor.rifle, 0, `${kind} shrugs off rifle-calibre fire`)
+      assert.equal(spec.armor['heavy-mg'], 0, `${kind} shrugs off heavy machine-gun fire`)
+      assert.equal(spec.armor.ram, 0, `${kind} cannot be destroyed by ramming`)
+      assert.equal(spec.armor.tow, 1)
+      assert.ok(spec.armor.autocannon > 0 && spec.armor.autocannon < 1, `${kind} autocannon damage is reduced`)
+    } else {
+      assert.equal(spec.ranged, undefined)
+      assert.equal(spec.armor, undefined, `${kind} is unarmoured and takes full weapon damage`)
+    }
+  }
+  // The rhamphorhynchus is the flying creature; T-90 and Merkava are vehicles.
+  assert.ok(forestThreatSpecs.rhamph.hover >= 4)
+  assert.equal(forestThreatSpecs.rhamph.category, 'creature')
+  assert.equal(forestThreatSpecs.t90.category, 'vehicle')
+  assert.equal(forestThreatSpecs.merkava.category, 'vehicle')
+  for (const kind of forestThreatKinds) {
+    if (kind !== 'rhamph') assert.equal(forestThreatSpecs[kind].hover, undefined)
   }
   assert.ok(forestThreatSpecs.giant.health > forestThreatSpecs.bear.health)
   assert.ok(forestThreatSpecs.monster.health > forestThreatSpecs.bear.health)
   assert.ok(forestThreatSpecs.monster.health < forestThreatSpecs.giant.health)
+  assert.ok(forestThreatSpecs.merkava.health > forestThreatSpecs.t90.health)
+  assert.ok(forestThreatSpecs.t90.health > forestThreatSpecs.monster.health)
   assert.ok(forestThreatSpecs.reaper.speed > forestThreatSpecs.bear.speed)
   assert.ok(forestThreatSpecs.reaper.damage > forestThreatSpecs.bear.damage)
   assert.ok(forestThreatSpecs.tiger.speed > forestThreatSpecs.zombie.speed)
+  assert.ok(forestThreatSpecs.rhamph.speed > forestThreatSpecs.tiger.speed, 'the flyer is the fastest creature')
   const openingSizes = [1, 2, 3, 4, 5, 6].map((wave) => waveComposition(wave).length)
   assert.deepEqual(openingSizes, [4, 5, 6, 7, 8, 9])
+  assert.ok(waveComposition(2).includes('rhamph'), 'the flying rhamphorhynchus joins the second wave')
   assert.ok(waveComposition(4).includes('giant'))
   assert.ok(waveComposition(4).includes('monster'), 'the brute monster debuts alongside the giant')
   assert.ok(waveComposition(4).includes('reaper'), 'the reaper joins the fourth wave')
@@ -65,7 +106,7 @@ test('Forest threat catalog covers beasts, undead, a brute monster and a grim re
     assert.ok(composition.length > previousSize, `wave ${wave} should bring more threats than the previous wave`)
     previousSize = composition.length
   }
-  for (const kind of forestThreatKinds) {
+  for (const kind of forestThreatKinds.filter((id) => forestThreatSpecs[id].category === 'creature')) {
     assert.ok(seen.has(kind), `${kind} appears during the opening waves`)
   }
   assert.equal(waveComposition(15).length, 18)
@@ -77,6 +118,42 @@ test('Forest threat catalog covers beasts, undead, a brute monster and a grim re
   assert.ok(maxForestThreats >= 32 && forestBounds.x > 0 && forestBounds.z > 0)
 })
 
+test('Forest threat modes pick creatures, combat vehicles or a mix of both', () => {
+  assert.deepEqual(forestThreatModes, ['creature', 'vehicle', 'mixed'])
+  for (const mode of forestThreatModes) {
+    assert.equal(isForestThreatMode(mode), true)
+    assert.equal(forestThreatModeSpecs[mode].id, mode)
+    assert.ok(forestThreatModeSpecs[mode].label.length > 0)
+    assert.ok(forestThreatModeSpecs[mode].description.length > 0)
+    assert.ok(forestThreatModeSpecs[mode].waveNotice.length > 0)
+  }
+  assert.equal(isForestThreatMode('sea'), false)
+  assert.equal(isForestThreatMode(undefined), false)
+
+  let previousVehicleSize = 0
+  for (let wave = 1; wave <= 9; wave++) {
+    const creatures = waveComposition(wave, 'creature')
+    const vehicles = waveComposition(wave, 'vehicle')
+    const mixed = waveComposition(wave, 'mixed')
+    assert.deepEqual(waveComposition(wave), creatures, 'creature waves remain the default')
+    assert.ok(creatures.every((kind) => forestThreatSpecs[kind].category === 'creature'))
+    assert.ok(vehicles.every((kind) => forestThreatSpecs[kind].category === 'vehicle'))
+    assert.ok(vehicles.length > previousVehicleSize, `tank wave ${wave} grows over the previous wave`)
+    previousVehicleSize = vehicles.length
+    assert.equal(mixed.length, creatures.length, 'mixed waves keep the creature size curve')
+    assert.ok(mixed.some((kind) => forestThreatSpecs[kind].category === 'vehicle'))
+    assert.ok(mixed.some((kind) => forestThreatSpecs[kind].category === 'creature'))
+  }
+  assert.deepEqual(waveComposition(1, 'vehicle'), ['t90', 't90'])
+  assert.ok(waveComposition(2, 'vehicle').includes('merkava'), 'Merkavas join from the second tank wave')
+  assert.equal(waveComposition(9, 'vehicle').length, maxVehicleThreats)
+  assert.equal(waveComposition(30, 'vehicle').length, maxVehicleThreats, 'tank waves stay capped')
+  assert.ok(maxVehicleThreats < maxForestThreats)
+  assert.equal(waveComposition(1, 'mixed').length, waveComposition(1, 'creature').length)
+  assert.ok(waveComposition(1, 'mixed').includes('t90'))
+  assert.ok(waveComposition(1, 'mixed').includes('wolf'))
+})
+
 test('Forest threat cap and wave cadence escalate with survival time', () => {
   assert.equal(forestThreatCap(0), 8)
   assert.ok(forestThreatCap(150) > forestThreatCap(0))
@@ -86,6 +163,15 @@ test('Forest threat cap and wave cadence escalate with survival time', () => {
     const cap = forestThreatCap(t)
     assert.ok(cap >= previousCap, `threat cap never drops at ${t}s`)
     previousCap = cap
+  }
+  assert.equal(forestThreatCap(0, 'vehicle'), 3)
+  assert.equal(forestThreatCap(forestMissionSeconds, 'vehicle'), maxVehicleThreats)
+  let previousVehicleCap = 0
+  for (let t = 0; t <= forestMissionSeconds; t += 10) {
+    const cap = forestThreatCap(t, 'vehicle')
+    assert.ok(cap >= previousVehicleCap, `vehicle cap never drops at ${t}s`)
+    assert.ok(cap <= maxVehicleThreats)
+    previousVehicleCap = cap
   }
   assert.equal(forestWaveInterval(0), 24)
   assert.ok(forestWaveInterval(150) < forestWaveInterval(0))
@@ -507,6 +593,10 @@ test('Eliminating forest threats awards points that fund the A-10 call-in', () =
   assert.ok(forestThreatPoints.bear > forestThreatPoints.tiger)
   assert.ok(forestThreatPoints.tiger > forestThreatPoints.zombie)
   assert.ok(forestThreatPoints.zombie > forestThreatPoints.wolf)
+  assert.ok(forestThreatPoints.tiger < forestThreatPoints.rhamph && forestThreatPoints.rhamph < forestThreatPoints.bear)
+  assert.ok(forestThreatPoints.monster < forestThreatPoints.t90)
+  assert.ok(forestThreatPoints.t90 < forestThreatPoints.merkava)
+  assert.ok(forestThreatPoints.merkava < forestThreatPoints.giant)
 
   const threats = new ForestThreats(0x51f0)
   const wolf = threats.seedAmbient('wolf', 0, 0, 0)
@@ -616,6 +706,359 @@ test('Monster and reaper threats load their new GLB models with isolated meshes 
   assert.equal(roots.length, 2, 'both new threats build renderable placeholders without a DOM')
   for (const root of roots) {
     assert.ok(root.children.some((child) => child.type === 'Mesh' && child.geometry?.type === 'RingGeometry'))
+    assert.ok(root.children.some((child) => child.type === 'Sprite'))
+  }
+})
+
+test('Forest threat mode roster controls which kinds each wave spawns', () => {
+  const vehicles = new ForestThreats(0x77, 1, 'vehicle')
+  assert.equal(vehicles.mode, 'vehicle')
+  advance(vehicles, 3)
+  assert.equal(vehicles.count, 2)
+  assert.deepEqual(vehicles.list.map((threat) => threat.kind), ['t90', 't90'])
+  assert.ok(vehicles.list.every((threat) => forestThreatSpecs[threat.kind].category === 'vehicle'))
+  for (const threat of vehicles.list) {
+    assert.ok(threat.cooldown > 0.5, 'tanks take a moment to aim before the first shot')
+    assert.equal(threat.y, groundHeight(threat.x, threat.z))
+  }
+
+  const mixed = new ForestThreats(0x77, 1, 'mixed')
+  assert.equal(mixed.mode, 'mixed')
+  advance(mixed, 3)
+  assert.equal(mixed.count, 4)
+  assert.ok(mixed.list.some((threat) => forestThreatSpecs[threat.kind].category === 'vehicle'))
+  assert.ok(mixed.list.some((threat) => forestThreatSpecs[threat.kind].category === 'creature'))
+
+  const creatures = new ForestThreats(0x77)
+  assert.equal(creatures.mode, 'creature')
+  advance(creatures, 3)
+  assert.ok(creatures.list.every((threat) => forestThreatSpecs[threat.kind].category === 'creature'))
+
+  // Switching the roster mid-run changes the next wave; reset can pick a new one.
+  creatures.setMode('vehicle')
+  assert.equal(creatures.mode, 'vehicle')
+  creatures.reset(1, 'mixed')
+  assert.equal(creatures.mode, 'mixed')
+  assert.equal(creatures.count, 0)
+})
+
+test('Combat vehicles keep their distance and fire shells at the player vehicle', () => {
+  const ranged = forestThreatKinds.filter((kind) => forestThreatSpecs[kind].ranged)
+  assert.deepEqual(ranged.sort(), ['merkava', 't90'])
+  const threats = new ForestThreats(11)
+  const tank = threats.seedAmbient('t90', 0, -60, 0)
+  const far = threats.seedAmbient('merkava', 0, 200, 0)
+  tank.cooldown = 0
+  const events = threats.update(0.1, { x: 0, z: 0 })
+  const shot = events.find((event) => event.type === 'attack' && event.id === tank.id)
+  assert.ok(shot, 'a tank in range opens fire')
+  assert.equal(shot.ranged, true)
+  assert.equal(shot.kind, 't90')
+  assert.equal(shot.targetX, 0)
+  assert.equal(shot.targetZ, 0)
+  assert.ok(Math.abs(shot.damage - forestThreatSpecs.t90.damage) < 1e-9)
+  assert.equal(shot.blastRadius, forestThreatSpecs.t90.blastRadius)
+  assert.ok(shot.travel > 0.18 && shot.travel < 1, 'the shell needs time to fly')
+  assert.equal(tank.state, 'attack')
+  assert.equal(tank.speed, 0)
+  assert.ok(tank.cooldown > 3, 'the next shell waits for the reload')
+
+  assert.equal(
+    threats.update(0.5, { x: 0, z: 0 }).filter((event) => event.type === 'attack').length,
+    0,
+    'no second shell during the reload',
+  )
+
+  // The out-of-range Merkava closes in instead of shooting immediately.
+  assert.equal(far.state, 'chase')
+  assert.ok(far.speed > 0)
+  const farBefore = Math.abs(far.z)
+  for (let i = 0; i < 20; i++) threats.update(0.1, { x: 0, z: 0 })
+  assert.ok(Math.abs(far.z) < farBefore, 'out-of-range tanks drive toward the player')
+
+  // Difficulty scales shell damage too.
+  const hard = new ForestThreats(3, 1.5)
+  const hardTank = hard.seedAmbient('merkava', 0, -80, 0)
+  hardTank.cooldown = 0
+  const hardShot = hard.update(0.1, { x: 0, z: 0 }).find((event) => event.type === 'attack')
+  assert.ok(hardShot?.ranged)
+  assert.ok(Math.abs(hardShot.damage - forestThreatSpecs.merkava.damage * 1.5) < 1e-9)
+})
+
+test('Combat vehicles demand anti-tank weapons and several hits, not a few rounds', () => {
+  const towDamage = landVehicleTowSpecs['m2-bradley'].damage
+  assert.ok(towDamage > 0)
+
+  // TOW hits needed per tank; neither tank may fall to a single missile.
+  const towShots = {}
+  for (const kind of ['t90', 'merkava']) {
+    const spec = forestThreatSpecs[kind]
+    const shots = Math.ceil(spec.health / (towDamage * spec.armor.tow))
+    towShots[kind] = shots
+    assert.ok(shots >= 2, `${kind} survives a single TOW (${spec.health} health vs ${towDamage} damage)`)
+    const threats = new ForestThreats(41)
+    const tank = threats.seedAmbient(kind, 0, -60, 0)
+    for (let i = 1; i < shots; i++) {
+      const wounded = threats.hit(tank.id, towDamage, 'tow')
+      assert.equal(wounded?.type, 'hit', `${kind} survives TOW hit ${i}`)
+      assert.ok(tank.health > 0)
+    }
+    // Rifle, heavy MG and ramming all glance off and never lower health.
+    const healthBefore = tank.health
+    for (const [weapon, damage] of [
+      ['rifle', 1],
+      ['heavy-mg', 2],
+      ['ram', 180],
+    ]) {
+      const deflected = threats.hit(tank.id, damage, weapon)
+      assert.equal(deflected?.type, 'deflected', `${weapon} bounces off the ${kind}`)
+      assert.equal(deflected?.damage, 0)
+      assert.equal(tank.health, healthBefore)
+    }
+    const ram = threats.ram(tank.id, 180)
+    assert.equal(ram?.type, 'deflected', 'ramming cannot destroy a tank')
+    assert.equal(tank.health, healthBefore)
+    assert.equal(threats.kills, 0)
+    assert.equal(threats.points, 0)
+
+    const kill = threats.hit(tank.id, towDamage, 'tow')
+    assert.equal(kill?.type, 'killed', `${kind} is destroyed by TOW hit ${shots}`)
+    assert.equal(kill?.kind, kind)
+    assert.equal(threats.kills, 1)
+    assert.equal(threats.points, forestThreatPoints[kind])
+  }
+  assert.equal(towShots.t90, 2, 'a T-90M3 takes two TOW missiles')
+  assert.equal(towShots.merkava, 3, 'a Merkava Mark IV takes three TOW missiles')
+
+  // Every forest gun advertises its calibre family so armour resolves correctly.
+  assert.equal(landVehicleGunSpecs.humvee.roundClass, 'heavy-mg')
+  assert.equal(landVehicleGunSpecs['lynx-kf41'].roundClass, 'autocannon')
+  assert.equal(landVehicleGunSpecs['m2-bradley'].roundClass, 'autocannon')
+  assert.equal(landVehicleSecondaryGuns['m2-bradley'].roundClass, 'rifle')
+
+  // Autocannon rounds barely scratch vehicle armour: hundreds are required.
+  const cannonDamage = 1 + Math.round(landVehicleGunSpecs['m2-bradley'].tone * 3)
+  const lynxDamage = 1 + Math.round(landVehicleGunSpecs['lynx-kf41'].tone * 3)
+  assert.equal(cannonDamage, lynxDamage)
+  for (const [kind, expectedHits] of [
+    ['t90', 250],
+    ['merkava', 500],
+  ]) {
+    const spec = forestThreatSpecs[kind]
+    const hits = Math.ceil(spec.health / (cannonDamage * spec.armor.autocannon))
+    assert.equal(hits, expectedHits, `${kind} needs ${expectedHits} autocannon hits`)
+    const threats = new ForestThreats(43)
+    const tank = threats.seedAmbient(kind, 0, -60, 0)
+    for (let i = 0; i < 10; i++) {
+      assert.equal(threats.hit(tank.id, cannonDamage, 'autocannon')?.type, 'hit')
+    }
+    assert.ok(
+      tank.health > tank.maxHealth - 25,
+      `ten autocannon hits barely dent a ${kind} (health ${tank.health}/${tank.maxHealth})`,
+    )
+    for (let i = 10; i < hits - 1; i++) threats.hit(tank.id, cannonDamage, 'autocannon')
+    assert.ok(threats.list.some((item) => item.id === tank.id), `${kind} still stands on hit ${hits - 1}`)
+    const last = threats.hit(tank.id, cannonDamage, 'autocannon')
+    assert.equal(last?.type, 'killed', `${kind} falls on autocannon hit ${hits}`)
+  }
+
+  // Unarmoured creatures still take full damage from the same weapon families.
+  const creatures = new ForestThreats(45)
+  const bear = creatures.seedAmbient('bear', 0, -30, 0)
+  const bearStart = bear.health
+  const bitten = creatures.hit(bear.id, 2, 'heavy-mg')
+  assert.equal(bitten?.type, 'hit')
+  assert.equal(bear.health, bearStart - 2)
+  assert.equal(forestArmorDamage(forestThreatSpecs.t90, 3, 'rifle'), 0)
+  assert.equal(forestArmorDamage(forestThreatSpecs.t90, 3, 'autocannon'), 2)
+  assert.equal(forestArmorDamage(forestThreatSpecs.merkava, 3, 'autocannon'), 1.5)
+  assert.equal(forestArmorDamage(forestThreatSpecs.t90, 250, 'tow'), 250)
+  assert.equal(forestArmorDamage(forestThreatSpecs.t90, 1e9), 1e9, 'scripted kills bypass armour')
+})
+
+test('Tracers carry their calibre family and bounce off tank armour', () => {
+  const ground = { height: groundHeight, grip: () => 0.8, drag: () => 0.04 }
+  for (const [model, roundClass] of [
+    ['humvee', 'heavy-mg'],
+    ['lynx-kf41', 'autocannon'],
+    ['m2-bradley', 'autocannon'],
+  ]) {
+    const vehicle = new LandVehicle(model)
+    vehicle.place(0, 0, 0)
+    vehicle.step(1 / 60, { thrust: 0, turn: 0 }, ground)
+    const spec = vehicle.gun
+    assert.equal(spec.roundClass, roundClass)
+    const weapon = new Gun(spec)
+    const carrier = {
+      attitude: vehicle.attitude,
+      velocity: vehicle.velocity,
+      local: (out, x, y, z) => vehicle.turretLocal(out, x, y, z),
+    }
+    const tracers = []
+    weapon.update(1 / 60, carrier, true, tracers, undefined, [0, -0.04, -1])
+    assert.ok(tracers.length > 0, `${model} fires a tracer`)
+    assert.equal(tracers[0].round, roundClass, `${model} tracer carries its calibre family`)
+    assert.equal(tracers[0].damage, 1 + Math.round(spec.tone * 3))
+  }
+
+  const threats = new ForestThreats(47)
+  const tank = threats.seedAmbient('t90', 0, -40, 0)
+  const body = threats.targets().find((target) => target.id === tank.id)
+  const hitWith = (round, damage) => {
+    const tracers = [
+      {
+        x: body.x,
+        y: body.y,
+        z: body.z + 20,
+        vx: 0,
+        vy: 0,
+        vz: -900,
+        age: 0,
+        life: 1,
+        width: 0.1,
+        damage,
+        round,
+      },
+    ]
+    let hit = null
+    stepTracers(tracers, 0.03, { height: groundHeight }, undefined, {
+      list: threats.targets(),
+      hit(target, _x, _y, _z, _vx, _vy, _vz, _width, dmg, tracerRound) {
+        hit = { kind: target.kind, round: tracerRound, event: threats.hit(target.id, dmg, tracerRound) }
+      },
+    })
+    return hit
+  }
+  const rifle = hitWith('rifle', 1)
+  assert.equal(rifle.round, 'rifle')
+  assert.equal(rifle.event?.type, 'deflected')
+  const hmg = hitWith('heavy-mg', 2)
+  assert.equal(hmg.round, 'heavy-mg')
+  assert.equal(hmg.event?.type, 'deflected')
+  assert.equal(tank.health, tank.maxHealth, 'machine-gun tracers leave the tank at full health')
+  const cannon = hitWith('autocannon', 3)
+  assert.equal(cannon.round, 'autocannon')
+  assert.equal(cannon.event?.type, 'hit')
+  assert.ok(Math.abs(tank.health - (tank.maxHealth - 2)) < 1e-9)
+})
+
+test('TOW splash uses the warhead armour multiplier against nearby vehicles', () => {
+  const threats = new ForestThreats(49)
+  const target = threats.seedAmbient('t90', 0, -40, 0)
+  const neighbor = threats.seedAmbient('merkava', 5.5, -40, 0)
+  const before = neighbor.health
+  const splash = threats.blast(0, -40, forestTowBlastRadius, 250, target.id)
+  const event = splash.find((item) => item.id === neighbor.id)
+  assert.ok(event, 'the blast reaches a tank parked beside the target')
+  const distance = Math.max(0, 5.5 - forestThreatSpecs.merkava.radius)
+  const expected = 250 * forestBlastFalloff(distance) * forestThreatSpecs.merkava.armor.tow
+  assert.ok(Math.abs(event.damage - expected) < 1e-9)
+  assert.ok(Math.abs(neighbor.health - (before - expected)) < 1e-9)
+  assert.ok(event.damage < 250, 'splash never exceeds a direct TOW hit')
+  assert.equal(neighbor.maxHealth, 750)
+})
+
+test('Flying rhamphorhynchus hovers above the terrain and dives to attack', () => {
+  const spec = forestThreatSpecs.rhamph
+  assert.ok(spec.hover >= 4)
+  const threats = new ForestThreats(5)
+  const flyer = threats.seedAmbient('rhamph', 0, -50, 0)
+  assert.ok(Math.abs(flyer.y - (groundHeight(0, -50) + spec.hover)) < 1e-9)
+  const events = threats.update(0.1, { x: 0, z: 0 })
+  assert.equal(flyer.state, 'chase')
+  assert.equal(events.filter((event) => event.type === 'attack').length, 0)
+  assert.ok(flyer.y - groundHeight(flyer.x, flyer.z) > spec.hover - 0.5, 'the flyer stays well above the ground')
+  const target = threats.targets().find((item) => item.id === flyer.id)
+  assert.ok(target)
+  assert.ok(target.y > groundHeight(flyer.x, flyer.z) + 4, 'its hit volume is lifted into the air')
+
+  // Once close enough, it swoops down and attacks in melee.
+  flyer.x = 2
+  flyer.z = 0
+  flyer.cooldown = 0
+  const dive = threats.update(0.05, { x: 0, z: 0 })
+  assert.equal(flyer.state, 'attack')
+  assert.ok(flyer.y - groundHeight(flyer.x, flyer.z) < spec.hover * 0.5, 'it drops toward the vehicle to strike')
+  const bite = dive.find((event) => event.type === 'attack' && event.id === flyer.id)
+  assert.ok(bite)
+  assert.equal(bite.ranged, undefined)
+  assert.ok(Math.abs(bite.damage - spec.damage) < 1e-9)
+
+  const view = makeForestThreatView()
+  view.update(threats.list, 1, 1 / 60)
+  const root = view.group.children.slice(18).find((node) => node.children.some((child) => child.type === 'Sprite'))
+  assert.ok(root)
+  const ring = root.children.find((child) => child.type === 'Mesh' && child.geometry?.type === 'RingGeometry')
+  assert.ok(ring)
+  assert.equal(ring.visible, false, 'flying threats do not paint a ground ring in mid-air')
+})
+
+test('Auto-fire solves velocity for the new flying and vehicle threats', () => {
+  const mount = {
+    x: 0,
+    y: groundHeight(0, 0) + 2.5,
+    z: 0,
+    heading: 0,
+    speed: 900,
+    range: 800,
+  }
+  for (const kind of ['rhamph', 't90', 'merkava']) {
+    const threats = new ForestThreats(2)
+    const threat = threats.seedAmbient(kind, 0, -40, 0)
+    threat.vx = 3
+    threat.vz = -2
+    const targets = threats.targets()
+    const pick = pickTarget(mount, [threat], targets)
+    assert.ok(pick.fire, `${kind} can be auto-targeted`)
+    assert.equal(pick.fire.kind, kind)
+    assert.deepEqual(threatVelocity({ ...threat, kind }), [3, 0, -2])
+  }
+})
+
+test('A-10 strike plans bombs for tanks as well as heavy creatures', () => {
+  const plan = createA10StrikePlan(
+    [
+      { id: 1, kind: 't90', x: 0, y: 0, z: -20, radius: 3, height: 2.4 },
+      { id: 2, kind: 'merkava', x: 10, y: 0, z: -20, radius: 3.2, height: 3.2 },
+      { id: 3, kind: 'wolf', x: 20, y: 0, z: -20, radius: 0.9, height: 1.5 },
+      { id: 4, kind: 'zombie', x: 30, y: 0, z: -20, radius: 0.9, height: 1.9 },
+    ],
+    { x: 0, z: 0 },
+  )
+  for (const kind of ['t90', 'merkava']) {
+    const assignment = plan.assignments.find((item) => item.kind === kind)
+    assert.equal(assignment?.method, 'bomb', `${kind} is bombed by the A-10`)
+  }
+  for (const kind of ['wolf', 'zombie']) {
+    const assignment = plan.assignments.find((item) => item.kind === kind)
+    assert.equal(assignment?.method, 'gun', `${kind} is strafed by the A-10`)
+  }
+})
+
+test('Rhamphorhynchus and both combat vehicles use their GLB models with correct orientation', () => {
+  const view = readFileSync(new URL('../src/render/forest-threats.ts', import.meta.url), 'utf8')
+  assert.match(view, /url: 'models\/forest-threats\/low-poly_rhamphorhynchus_idle\.glb'/)
+  assert.match(view, /moveClip: 'rhamphoidle\.0001'/)
+  assert.match(view, /scale: 30/)
+  assert.match(view, /url: 'models\/forest-threats\/russian_t-90m3\.glb'/)
+  assert.match(view, /url: 'models\/forest-threats\/merkava_mark_iv\.glb'/)
+  assert.match(view, /rotationY: Math\.PI \/ 2/)
+  assert.match(view, /case 'rhamph':\s*return makeRhamph\(\)/)
+  assert.match(view, /case 't90':\s*return makeTank\('t90'\)/)
+  assert.match(view, /case 'merkava':\s*return makeTank\('merkava'\)/)
+  for (const name of ['low-poly_rhamphorhynchus_idle.glb', 'russian_t-90m3.glb', 'merkava_mark_iv.glb']) {
+    assert.ok(existsSync(new URL(`../models/forest-threats/${name}`, import.meta.url)))
+  }
+
+  const threats = new ForestThreats(0x88)
+  threats.seedAmbient('rhamph', 0, -30, 0)
+  threats.seedAmbient('t90', 6, -30, 0)
+  threats.seedAmbient('merkava', -6, -30, 0)
+  const view3d = makeForestThreatView()
+  view3d.update(threats.list, 0.4, 1 / 60)
+  const roots = view3d.group.children.slice(18)
+  assert.equal(roots.length, 3, 'all three new threats build renderable placeholders without a DOM')
+  for (const root of roots) {
     assert.ok(root.children.some((child) => child.type === 'Sprite'))
   }
 })

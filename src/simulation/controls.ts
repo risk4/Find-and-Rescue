@@ -29,7 +29,12 @@ import { isLandVehicleModel, landVehicleSpecs, type LandVehicleModel } from './l
 import { drawEnvironmentThumb } from '../landing/hero-art.ts'
 import { loadLandingStats } from '../landing/stats.ts'
 import { formatForestTime } from '../forest/hud.ts'
-import { forestMissionSeconds } from './forest-threats.ts'
+import {
+  forestMissionSeconds,
+  forestThreatModeSpecs,
+  isForestThreatMode,
+  type ForestThreatMode,
+} from './forest-threats.ts'
 
 let messageTimer = 0
 export function notify(text: string, duration = 1800) {
@@ -49,6 +54,7 @@ const heliKey = 'storm-passage.heli'
 const difficultyKey = 'storm-passage.difficulty'
 const creatureStyleKey = 'storm-passage.creature-style'
 const forestWeatherKey = 'storm-passage.forest-weather'
+const forestThreatKey = 'storm-passage.forest-threats'
 const landVehicleKey = 'storm-passage.land-vehicle'
 export type CreatureStyle = 'monster' | 'realistic'
 import type { Difficulty } from '../rescue/difficulty.ts'
@@ -131,6 +137,18 @@ export function initialForestWeather(options: URLSearchParams): ForestWeatherMod
     // Storage can be blocked on private or offline pages.
   }
   return 'clear'
+}
+
+export function initialForestThreatMode(options: URLSearchParams): ForestThreatMode {
+  const override = options.get('forestThreats')
+  if (isForestThreatMode(override)) return override
+  try {
+    const saved = localStorage.getItem(forestThreatKey)
+    if (isForestThreatMode(saved)) return saved
+  } catch {
+    // Storage can be blocked on private or offline pages.
+  }
+  return 'creature'
 }
 
 export function initialLandVehicle(options: URLSearchParams): LandVehicleModel {
@@ -240,6 +258,9 @@ export class Controls {
   private readonly forestWeatherInputs = [
     ...document.querySelectorAll<HTMLInputElement>('input[name="forest-weather"]'),
   ]
+  private readonly forestThreatInputs = [
+    ...document.querySelectorAll<HTMLInputElement>('input[name="forest-threats"]'),
+  ]
   private readonly landVehicleInputs = [
     ...document.querySelectorAll<HTMLInputElement>('input[name="land-vehicle"]'),
   ]
@@ -273,6 +294,11 @@ export class Controls {
   get forestWeather(): ForestWeatherMode {
     const value = this.forestWeatherInputs.find((input) => input.checked)?.value
     return isForestWeatherMode(value) ? value : 'clear'
+  }
+
+  get forestThreatMode(): ForestThreatMode {
+    const value = this.forestThreatInputs.find((input) => input.checked)?.value
+    return isForestThreatMode(value) ? value : 'creature'
   }
 
   get landVehicle(): LandVehicleModel {
@@ -416,7 +442,7 @@ export class Controls {
     const status = document.getElementById('environment-status')
     if (status) {
       status.textContent = this.forestMode
-        ? `Mode hutan: kendarai kendaraan darat, hadapi ancaman hutan, dan bertahan ${forestMissionSeconds / 60} menit. Cuaca dan kendaraan dapat diganti kapan saja lewat Pengaturan.`
+        ? `Mode hutan: kendarai kendaraan darat, pilih ancaman hutan (makhluk hidup, kendaraan tempur, atau campuran), dan bertahan ${forestMissionSeconds / 60} menit. Cuaca, ancaman, dan kendaraan dapat diganti lewat Pengaturan.`
         : 'Mode laut: selamatkan 5 korban yang hanyut dan kembali ke pangkalan. Cuaca dan kendaraan dapat diganti kapan saja lewat Pengaturan.'
     }
     const startTitle = document.getElementById('start-title')
@@ -645,6 +671,15 @@ export class Controls {
       wake()
       const spec = forestWeatherSpecs[mode]
       notify(`Cuaca hutan: ${spec.label} · ${spec.description}`, 2800)
+    })
+    const forestThreatMode = initialForestThreatMode(new URLSearchParams(location.search))
+    for (const input of this.forestThreatInputs) input.checked = input.value === forestThreatMode
+    for (const input of this.forestThreatInputs) input.addEventListener('change', () => {
+      const mode = this.forestThreatMode
+      saveSetting(forestThreatKey, 'forestThreats', mode)
+      wake()
+      const spec = forestThreatModeSpecs[mode]
+      notify(`Ancaman hutan: ${spec.label} · ${spec.description} · berlaku pada misi berikutnya`, 3400)
     })
     const landVehicle = initialLandVehicle(new URLSearchParams(location.search))
     for (const input of this.landVehicleInputs) input.checked = input.value === landVehicle

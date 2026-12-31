@@ -1,5 +1,9 @@
 import type { CameraMode } from '../simulation/camera.ts'
-import { forestAirSupportCost, forestMissionSeconds } from '../simulation/forest-threats.ts'
+import {
+  forestAirSupportCost,
+  forestMissionSeconds,
+  forestRepairCost,
+} from '../simulation/forest-threats.ts'
 import { streamCenterX, terrainHeight, trailCenterX } from '../simulation/terrain.ts'
 
 export interface ForestHudAmmo {
@@ -31,7 +35,7 @@ export interface ForestHudState {
   threatPoints?: readonly ForestHudThreatPoint[]
   threats: number
   kills: number
-  /** Points earned from eliminating threats; funds the air-support call-in. */
+  /** Points earned from eliminating threats; funds air support and repairs. */
   points?: number
   /** Points required to call air support; defaults to forestAirSupportCost. */
   airSupportCost?: number
@@ -100,6 +104,7 @@ export function formatForestProgress(remaining: number, totalSeconds = forestMis
 const forestHelpHtml = [
   `<p>Bertahanlah selama ${forestMissionSeconds / 60} menit di hutan. Semakin lama Anda bertahan, gelombang ancaman semakin besar dan datang lebih cepat. Gerombolan serigala, beruang, harimau Siberia, zombie, dan raksasa rimba mengejar kendaraan Anda dan menyerang dari jarak dekat. Kendaraan tempur dapat menembak mereka; Ford F-150 tidak bersenjata sehingga harus mengandalkan kecepatan dan jarak.</p>`,
   '<p>Setiap ancaman yang dieliminasi memberi poin: Serigala 10, Zombie 15, Harimau Siberia 25, Beruang 35, Raksasa Rimba 80. Setelah poin mencapai 100, tombol <b>Bantuan Udara</b> di HUD dapat ditekan untuk memanggil pesawat A-10 Warthog yang mengebom dan menembaki semua ancaman yang tersisa; setiap panggilan menukarkan 100 poin.</p>',
+  '<p>Poin yang sama dipakai untuk tombol <b>Perbaikan</b> di HUD: biaya pemulihan integritas dan pengisian ulang bahan bakar mengikuti tingkat kerusakan serta bahan bakar yang hilang (maksimal 80 poin) dan gratis saat keduanya masih penuh. Jika poin belum cukup, hentikan ancaman terlebih dahulu.</p>',
   '<p>Di 5 detik terakhir, pesawat tempur A-10 Warthog datang sebagai bantuan: ia mengebom dan menembaki semua ancaman hutan yang tersisa. Bertahanlah hingga hitungan 05:00 habis untuk memenangkan misi dan melihat ucapan selamat.</p>',
   '<p>Panduan ini dapat dibuka kapan saja lewat <b>Pengaturan → Bantuan</b> atau tombol <b>H</b>.</p>',
   '<h3>Kendali</h3>',
@@ -159,6 +164,7 @@ export class ForestHud {
   private readonly actionRepair = el<HTMLButtonElement>('forest-action-repair')
   private readonly airSupport = el<HTMLButtonElement>('forest-action-air')
   private readonly airCost = el('forest-air-cost')
+  private readonly repairCost = el('forest-repair-cost')
   private readonly settingsButton = el<HTMLButtonElement>('settings-button')
   private readonly settingsHelpOpen = el<HTMLButtonElement>('settings-help-open')
   private readonly summary = el('forest-summary')
@@ -330,6 +336,29 @@ export class ForestHud {
     this.airCost.textContent = active ? 'Beroperasi…' : `${cost} Poin`
   }
 
+  private syncRepair(points: number, integrity: number, fuel: number) {
+    const cost = forestRepairCost(integrity, fuel)
+    const full = cost <= 0
+    const ready = !full && points >= cost
+    const state = full ? 'full' : ready ? 'ready' : 'waiting'
+    this.actionRepair.dataset.state = state
+    this.actionRepair.setAttribute('aria-disabled', String(!ready))
+    this.actionRepair.title = full
+      ? 'Integritas & bahan bakar sudah penuh'
+      : ready
+        ? `Perbaiki integritas & isi ulang bahan bakar (${cost} poin)`
+        : `Butuh ${cost} poin · kumpulkan dengan menghentikan ancaman (${points}/${cost})`
+    this.actionRepair.setAttribute(
+      'aria-label',
+      full
+        ? 'Perbaikan, integritas dan bahan bakar penuh'
+        : ready
+          ? `Perbaikan siap, ${cost} poin`
+          : `Perbaikan, butuh ${cost} poin, terkumpul ${points}`,
+    )
+    this.repairCost.textContent = full ? 'Penuh' : `${cost} Poin`
+  }
+
   private toggleHelp(open = this.helpPanel.hidden) {
     if (open) {
       if (this.helpPanel.hidden) {
@@ -385,6 +414,7 @@ export class ForestHud {
     this.actions.siren?.(false)
     this.syncPause(false)
     this.syncAirSupport(0, false)
+    this.syncRepair(0, 0, 1)
   }
 
   private ensureTopoTile(cx: number, cz: number) {
@@ -595,8 +625,10 @@ export class ForestHud {
 
     this.threats.textContent = String(state.threats)
     this.kills.textContent = String(state.kills)
+    const points = Math.max(0, Math.floor(state.points ?? 0))
     const airCost = Math.max(1, Math.floor(state.airSupportCost ?? forestAirSupportCost))
     this.syncAirSupport(Math.max(0, Math.floor(state.points ?? 0)), Boolean(state.airSupportActive), airCost)
+    this.syncRepair(points, state.integrity, fuel)
     this.progress.textContent = formatForestProgress(state.remaining, state.totalSeconds ?? forestMissionSeconds)
 
     const kmh = Math.round((Number.isFinite(state.speed ?? 0) ? Math.abs(state.speed ?? 0) : 0) * 3.6)

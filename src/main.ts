@@ -62,6 +62,7 @@ import {
   forestAirSupportCost,
   forestBounds,
   forestMissionSeconds,
+  forestRepairCost,
   forestThreatSpecs,
   forestTowBlastRadius,
   isHighValueForestThreat,
@@ -259,13 +260,27 @@ async function launch() {
           notify(on ? 'Sirene penyelamatan aktif' : 'Sirene dimatikan', 2200)
         },
         repair: () => {
-          if (!landVehicle) return
+          if (!landVehicle || !forestThreats || forestSummaryShown) return
+          const cost = forestRepairCost(landVehicle.damage, fuel)
+          if (cost <= 0) {
+            notify('Integritas & bahan bakar sudah penuh', 2200)
+            canvas.focus({ preventScroll: true })
+            return
+          }
+          if (!forestThreats.spendPoints(cost)) {
+            notify(
+              `Poin belum cukup · ${forestThreats.points}/${cost} poin · hentikan ancaman`,
+              3000,
+            )
+            canvas.focus({ preventScroll: true })
+            return
+          }
           landVehicle.damage = 0
           fuel = 1
           fuelLowNotified = false
           fuelEmptyNotified = false
           forestCriticalNotified = false
-          notify('Perbaikan selesai · integritas & bahan bakar 100%', 2600)
+          notify(`Perbaikan selesai · -${cost} poin · integritas & bahan bakar 100%`, 2800)
           canvas.focus({ preventScroll: true })
         },
         selectWeapon: (weapon) => {
@@ -1206,11 +1221,11 @@ async function launch() {
           fuel = Math.max(0, fuel - 0.0018 * forestLoad * dt)
           if (fuel <= 0.25 && !fuelLowNotified) {
             fuelLowNotified = true
-            notify('Bahan bakar menipis · tekan Perbaikan untuk isi ulang', 3400)
+            notify('Bahan bakar menipis · tekan Perbaikan untuk isi ulang (pakai poin)', 3400)
           }
           if (fuel === 0 && !fuelEmptyNotified) {
             fuelEmptyNotified = true
-            notify('Bahan bakar habis · daya dorong dibatasi, tekan Perbaikan', 4000)
+            notify('Bahan bakar habis · daya dorong dibatasi, isi ulang lewat Perbaikan (pakai poin)', 4000)
           }
           let forestInput = controls.sample()
           if (fuel === 0) forestInput = { ...forestInput, thrust: forestInput.thrust * 0.35 }
@@ -1284,7 +1299,7 @@ async function launch() {
                 sound.beast('attack', threatPan(event.x, event.z), size)
                 if (!forestCriticalNotified && landVehicle.damage >= 0.75) {
                   forestCriticalNotified = true
-                  notify('Integritas kritis · menjauh atau gunakan kendaraan tempur', 2800)
+                  notify('Integritas kritis · menjauh atau tekan Perbaikan (pakai poin)', 2800)
                 }
               }
             }

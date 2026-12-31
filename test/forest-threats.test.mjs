@@ -8,6 +8,9 @@ import {
   forestBlastFalloff,
   forestBounds,
   forestMissionSeconds,
+  forestRepairCost,
+  forestRepairFuelCost,
+  forestRepairIntegrityCost,
   forestThreatCap,
   forestThreatKinds,
   forestThreatPoints,
@@ -482,6 +485,25 @@ test('Eliminating forest threats awards points that fund the A-10 call-in', () =
   assert.equal(threats.spendPoints(forestAirSupportCost), false, 'the next call needs fresh points')
   threats.reset()
   assert.equal(threats.points, 0)
+})
+
+test('Forest repair costs points for missing integrity and fuel', () => {
+  assert.ok(forestRepairIntegrityCost > 0 && forestRepairFuelCost > 0)
+  assert.ok(
+    forestRepairIntegrityCost + forestRepairFuelCost < forestAirSupportCost,
+    'a full repair should stay cheaper than calling the A-10',
+  )
+  assert.equal(forestRepairCost(0, 1), 0, 'a pristine, full vehicle needs no repair')
+  assert.equal(forestRepairCost(0, 0.999), 0, 'sub-percent fuel drain still reads 100% and stays free')
+  assert.equal(forestRepairCost(0.004, 1), 0, 'sub-percent scratches still read 100% and stay free')
+  assert.equal(forestRepairCost(0, 0.95), 1, 'missing fuel scales with the fuel cost')
+  assert.equal(forestRepairCost(0.12, 0.97), 8, 'damage and missing fuel combine into one rounded-up cost')
+  assert.equal(forestRepairCost(0.5, 0.5), 40)
+  assert.equal(forestRepairCost(1, 0), forestRepairIntegrityCost + forestRepairFuelCost)
+  assert.ok(forestRepairCost(0.4, 0.6) > forestRepairCost(0.2, 0.6), 'worse integrity costs more')
+  assert.ok(forestRepairCost(0.2, 0.3) > forestRepairCost(0.2, 0.6), 'less fuel costs more')
+  assert.equal(forestRepairCost(-1, 2), 0, 'out-of-range values are clamped')
+  assert.equal(forestRepairCost(Number.NaN, Number.NaN), 0)
 })
 
 test('Zombie uses the rigged walking GLB and its walk clip loops in place', () => {

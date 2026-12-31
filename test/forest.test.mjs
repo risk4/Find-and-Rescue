@@ -323,6 +323,7 @@ test('forest HUD formats the countdown and keeps forest/sea shells separate', ()
     'forest-action-camera',
     'forest-action-siren',
     'forest-action-repair',
+    'forest-repair-cost',
     'forest-action-air',
     'forest-air-cost',
     'settings-help-open',
@@ -424,4 +425,36 @@ test('Bradley HUD shows coaxial and TOW ammunition plus the weapon selector and 
   assert.ok(hud.includes('2 rudal siap'))
   const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
   assert.match(main, /weapons: Boolean\(landVehicle\?\.secondaryGun \|\| landVehicle\?\.tow\)/)
+})
+
+test('Forest repair spends earned points and shows its cost on the HUD', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
+  const hud = readFileSync(new URL('../src/forest/hud.ts', import.meta.url), 'utf8')
+  const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
+
+  // Repair button shows its live points cost like the air-support call-in.
+  assert.match(html, /id="forest-action-repair"[^>]*data-state="full"[^>]*aria-disabled="true"/)
+  assert.match(html, /id="forest-repair-cost">Penuh<\/small>/)
+  assert.match(html, /\.forest-action-repair/)
+
+  // HUD computes the cost from damage and missing fuel and gates the button on points.
+  assert.match(hud, /forestRepairCost/)
+  assert.match(hud, /this\.syncRepair\(points, state\.integrity, fuel\)/)
+  assert.match(hud, /this\.syncRepair\(0, 0, 1\)/)
+  assert.match(hud, /this\.repairCost\.textContent = full \? 'Penuh' : `\$\{cost\} Poin`/)
+
+  // Repair spends points, refuses when short, and restores both integrity and fuel on success.
+  const repairBlock = main.slice(main.indexOf('repair: () => {', main.indexOf('const forestHud = forest')))
+  const forestRepair = repairBlock.slice(0, repairBlock.indexOf('selectWeapon:'))
+  assert.match(forestRepair, /const cost = forestRepairCost\(landVehicle\.damage, fuel\)/)
+  assert.match(forestRepair, /if \(!forestThreats\.spendPoints\(cost\)\)/)
+  assert.match(forestRepair, /landVehicle\.damage = 0[\s\S]*fuel = 1/)
+  assert.match(forestRepair, /Poin belum cukup/)
+  assert.ok(
+    forestRepair.indexOf('spendPoints(cost)') < forestRepair.indexOf('landVehicle.damage = 0'),
+    'points are spent before restoring the vehicle',
+  )
+  // Help copy explains the repair cost.
+  assert.ok(hud.includes('<b>Perbaikan</b> di HUD'))
+  assert.ok(hud.includes('maksimal 80 poin'))
 })

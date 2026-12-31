@@ -100,6 +100,27 @@ export const forestThreatPoints: Record<ForestThreatKind, number> = {
 /** Points required to call in an A-10 air strike from the forest HUD. */
 export const forestAirSupportCost = 100
 
+/** Points for restoring a fully damaged vehicle to full integrity (scaled by damage). */
+export const forestRepairIntegrityCost = 60
+
+/** Points for refilling an empty fuel tank to full (scaled by missing fuel). */
+export const forestRepairFuelCost = 20
+
+/**
+ * Points needed to repair integrity and refill the tank in one visit to the
+ * forest HUD. Scales with the missing integrity and fuel shown on the HUD
+ * (whole percents, so a 100% meter never asks for points); 0 when both are full.
+ */
+export function forestRepairCost(integrity: number, fuel: number) {
+  const damagePct = Math.round(Math.max(0, Math.min(1, Number.isFinite(integrity) ? integrity : 0)) * 100)
+  const fuelPct = Math.round(Math.max(0, Math.min(1, Number.isFinite(fuel) ? fuel : 1)) * 100)
+  const cost =
+    (damagePct / 100) * forestRepairIntegrityCost + ((100 - fuelPct) / 100) * forestRepairFuelCost
+  // Round up so a repair always costs at least one point when anything is missing,
+  // while tolerating float noise such as 0.05 * 20 = 1.0000000000000002.
+  return cost > 1e-6 ? Math.max(1, Math.ceil(cost - 1e-9)) : 0
+}
+
 /** Expensive TOW missiles in automatic mode are reserved for these targets. */
 export const highValueForestThreatKinds = ['giant', 'bear', 'tiger'] as const
 

@@ -59,7 +59,7 @@ test('Forest threat catalog covers beasts, undead, a brute monster and a grim re
   assert.ok(waveComposition(4).includes('reaper'), 'the reaper joins the fourth wave')
   let previousSize = 0
   const seen = new Set()
-  for (let wave = 1; wave <= 15; wave++) {
+  for (let wave = 1; wave <= 20; wave++) {
     const composition = waveComposition(wave)
     for (const kind of composition) seen.add(kind)
     assert.ok(composition.length > previousSize, `wave ${wave} should bring more threats than the previous wave`)
@@ -69,19 +69,33 @@ test('Forest threat catalog covers beasts, undead, a brute monster and a grim re
     assert.ok(seen.has(kind), `${kind} appears during the opening waves`)
   }
   assert.equal(waveComposition(15).length, 18)
-  assert.equal(waveComposition(20).length, 18, 'late waves stay within the per-wave cap')
+  assert.equal(waveComposition(20).length, 23, 'the final wave of the mission is the largest')
+  assert.ok(waveComposition(20).length > waveComposition(15).length, 'late waves keep growing all mission long')
+  assert.equal(waveComposition(30).length, 24, 'overtime waves stay within the per-wave cap')
   assert.ok(waveComposition(12).some((kind) => kind === 'monster' || kind === 'reaper'))
   assert.equal(forestMissionSeconds, 300)
-  assert.ok(maxForestThreats >= 24 && forestBounds.x > 0 && forestBounds.z > 0)
+  assert.ok(maxForestThreats >= 32 && forestBounds.x > 0 && forestBounds.z > 0)
 })
 
 test('Forest threat cap and wave cadence escalate with survival time', () => {
   assert.equal(forestThreatCap(0), 8)
   assert.ok(forestThreatCap(150) > forestThreatCap(0))
   assert.equal(forestThreatCap(forestMissionSeconds), maxForestThreats)
+  let previousCap = 0
+  for (let t = 0; t <= forestMissionSeconds; t += 10) {
+    const cap = forestThreatCap(t)
+    assert.ok(cap >= previousCap, `threat cap never drops at ${t}s`)
+    previousCap = cap
+  }
   assert.equal(forestWaveInterval(0), 24)
   assert.ok(forestWaveInterval(150) < forestWaveInterval(0))
   assert.equal(forestWaveInterval(forestMissionSeconds), 8)
+  let previousInterval = Infinity
+  for (let t = 0; t <= forestMissionSeconds; t += 10) {
+    const interval = forestWaveInterval(t)
+    assert.ok(interval <= previousInterval, `waves arrive at least as fast at ${t}s`)
+    previousInterval = interval
+  }
 
   const threats = new ForestThreats(0x51f0)
   let openingCount = 0
@@ -93,6 +107,31 @@ test('Forest threat cap and wave cadence escalate with survival time', () => {
   assert.equal(openingCount, 4)
   assert.ok(threats.count > openingCount * 4, 'late mission sustains far more active threats')
   assert.equal(threats.count, maxForestThreats)
+})
+
+test('A full forest mission sends strictly larger waves as time goes on', () => {
+  const threats = new ForestThreats(0x51f0)
+  const spawnedByWave = []
+  const step = 0.5
+  for (let t = 0; t < forestMissionSeconds; t += step) {
+    // Waves stop once the A-10 finale begins in the last five seconds.
+    const events = threats.update(step, { x: 0, z: 0 }, t < forestMissionSeconds - 5)
+    for (const event of events) {
+      if (event.type !== 'wave') continue
+      spawnedByWave.push(event.count)
+      // Clear each wave so the next one arrives at its full composition.
+      for (const threat of [...threats.list]) threats.hit(threat.id, 1e9)
+    }
+  }
+  assert.ok(spawnedByWave.length >= 18, `mission runs ${spawnedByWave.length} waves`)
+  assert.equal(spawnedByWave[0], 4)
+  for (let i = 1; i < spawnedByWave.length; i++) {
+    assert.ok(
+      spawnedByWave[i] > spawnedByWave[i - 1],
+      `wave ${i + 1} brings ${spawnedByWave[i]} threats, more than wave ${i}'s ${spawnedByWave[i - 1]}`,
+    )
+  }
+  assert.ok(spawnedByWave.at(-1) >= 20, 'the last wave before the A-10 finale is much larger than the opener')
 })
 
 test('First forest wave spawns a deterministic pack a safe distance from the player', () => {

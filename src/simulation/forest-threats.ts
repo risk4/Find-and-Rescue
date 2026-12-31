@@ -194,8 +194,8 @@ export interface ForestThreatEvent {
 
 export const forestBounds = { x: 2000, z: 2000 }
 export const forestMissionSeconds = 300
-export const maxForestThreats = 28
-const maxWaveSize = 18
+export const maxForestThreats = 32
+const maxWaveSize = 24
 
 /** Radius in metres over which a TOW warhead's blast reaches beyond its target. */
 export const forestTowBlastRadius = 9.5

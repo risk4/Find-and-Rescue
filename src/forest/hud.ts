@@ -121,6 +121,7 @@ const forestHelpHtml = [
   '<li><b>Ford F-150</b> cepat tetapi tak bersenjata · <b>Humvee</b>, <b>Lynx KF41</b>, dan <b>M2 Bradley</b> bersenjata.</li>',
   '<li><b>M2 Bradley</b> membawa meriam M242 25 mm (300 butir), senapan mesin koaksial M240C 7,62 mm (800 butir), dan peluncur rudal ganda BGM-71 TOW (2 rudal siap, muat ulang 12 dtk). Pilih senjata dengan tombol 1–4 atau tombol HUD; opsi Semua menembakkan M242, M240C, dan TOW bersamaan. TOW terbang terkendali ke sasaran terkunci.</li>',
   '<li>Amunisi kendaraan tempur terbatas: Humvee 100 butir, Lynx KF41 200 butir, M2 Bradley 300 butir. Jika habis, senjata dimuat ulang otomatis dengan jeda singkat.</li>',
+  '<li>Indikator bahan bakar berada di kanan bawah layar; jika bahan bakar habis, daya dorong dibatasi. Isi ulang lewat tombol <b>Perbaikan</b> (memakai poin).</li>',
   '<li><b>Cerah</b>, <b>Gelap berawan</b>, <b>Kabut</b>, dan <b>Bersalju</b> bisa diganti kapan saja lewat tombol Setelan.</li>',
   '<li>Jika integritas kendaraan habis, eksplorasi berakhir. Asap muncul saat kendaraan mulai rusak parah.</li>',
   '</ul>',
@@ -136,8 +137,6 @@ export class ForestHud {
   private readonly root = el('forest-hud')
   private readonly time = el('forest-time')
   private readonly vehicle = el('forest-vehicle')
-  private readonly fuel = el('forest-fuel')
-  private readonly fuelBar = el('forest-fuel-bar')
   private readonly integrity = el('forest-integrity')
   private readonly integrityBar = el('forest-integrity-bar')
   private readonly threats = el('forest-threats')
@@ -154,6 +153,7 @@ export class ForestHud {
   private readonly progress = el('forest-progress')
   private readonly speedoValue = el('forest-speedo-value')
   private readonly speedoArc = el('forest-speedo-arc')
+  private readonly fuelGauge = el('forest-fuel-gauge')
   private readonly fuelGaugeFill = el('forest-fuel-gauge-fill')
   private readonly minimap = el<HTMLCanvasElement>('forest-minimap')
   private readonly minimapCtx = this.minimap.getContext('2d')
@@ -610,12 +610,15 @@ export class ForestHud {
     this.time.textContent = formatForestTime(state.remaining)
     this.vehicle.textContent = state.vehicle
 
+    // The bottom-right gauge is the single fuel readout on the forest HUD.
     const fuel = Math.max(0, Math.min(1, state.fuel ?? 1))
     const fuelPct = Math.round(fuel * 100)
-    this.fuel.textContent = `${fuelPct}%`
-    this.fuel.dataset.low = String(fuel < 0.25)
-    this.fuelBar.style.width = `${fuelPct}%`
+    const fuelLabel = `Bahan bakar ${formatForestFuel(fuel)}`
     this.fuelGaugeFill.style.height = `${fuelPct}%`
+    this.fuelGauge.dataset.low = String(fuel < 0.25)
+    this.fuelGauge.setAttribute('aria-valuenow', String(fuelPct))
+    this.fuelGauge.setAttribute('aria-valuetext', fuelLabel)
+    this.fuelGauge.title = fuelLabel
 
     const percent = Math.max(0, Math.min(100, Math.round((1 - state.integrity) * 100)))
     this.integrity.textContent = `${percent}%`

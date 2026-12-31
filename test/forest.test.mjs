@@ -305,8 +305,7 @@ test('forest HUD formats the countdown and keeps forest/sea shells separate', ()
     'forest-hud',
     'forest-time',
     'forest-vehicle',
-    'forest-fuel',
-    'forest-fuel-bar',
+    'forest-fuel-gauge',
     'forest-ammo',
     'forest-integrity',
     'forest-integrity-bar',
@@ -457,4 +456,40 @@ test('Forest repair spends earned points and shows its cost on the HUD', () => {
   // Help copy explains the repair cost.
   assert.ok(hud.includes('<b>Perbaikan</b> di HUD'))
   assert.ok(hud.includes('maksimal 80 poin'))
+})
+
+test('Forest fuel is read only from the working bottom-right gauge', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
+  const hud = readFileSync(new URL('../src/forest/hud.ts', import.meta.url), 'utf8')
+
+  // The duplicate top-bar fuel stat is gone; the telemetry bar keeps the other readouts.
+  assert.doesNotMatch(html, /id="forest-fuel"/)
+  assert.doesNotMatch(html, /id="forest-fuel-bar"/)
+  assert.doesNotMatch(hud, /'forest-fuel'/)
+  assert.doesNotMatch(hud, /'forest-fuel-bar'/)
+  const telemetry = html.slice(
+    html.indexOf('<div class="forest-telemetry"'),
+    html.indexOf('<div class="forest-tools"'),
+  )
+  assert.ok(!telemetry.includes('Bahan Bakar'), 'top telemetry bar does not repeat the fuel stat')
+  for (const id of ['forest-time', 'forest-vehicle', 'forest-integrity', 'forest-ammo']) {
+    assert.ok(telemetry.includes(`id="${id}"`), `telemetry keeps #${id}`)
+  }
+
+  // The bottom-right gauge is an accessible meter whose fill follows the fuel level.
+  assert.match(html, /id="forest-fuel-gauge"[^>]*role="meter"[^>]*aria-label="Bahan bakar"/)
+  assert.match(html, /id="forest-fuel-gauge-fill"/)
+  assert.match(hud, /this\.fuelGaugeFill\.style\.height = `\$\{fuelPct\}%`/)
+  assert.match(hud, /this\.fuelGauge\.dataset\.low = String\(fuel < 0\.25\)/)
+  assert.match(hud, /this\.fuelGauge\.setAttribute\('aria-valuenow', String\(fuelPct\)\)/)
+  assert.match(hud, /this\.fuelGauge\.title = fuelLabel/)
+  assert.match(html, /\.forest-fuel-gauge\[data-low='true'\]/)
+
+  // The compact layout keeps the gauge visible instead of hiding it.
+  const compact = html.slice(
+    html.indexOf('@media (max-width: 760px)'),
+    html.indexOf('#summary,', html.indexOf('@media (max-width: 760px)')),
+  )
+  assert.doesNotMatch(compact, /\.forest-fuel-gauge\s*\{[^}]*display:\s*none/)
+  assert.match(compact, /\.forest-fuel-track\s*\{[^}]*height:\s*58px/)
 })

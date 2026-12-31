@@ -599,16 +599,23 @@ export function makeA10StrikeView() {
   const update = (plan: A10StrikePlan | null, elapsed: number, dt: number) => {
     const step = Math.max(0, Math.min(0.1, Number.isFinite(dt) ? dt : 0))
     advanceEffects(step)
+    if (!plan) {
+      if (activePlan) {
+        // The pass just finished: hide the aircraft, but let smoke, fireballs
+        // and debris from the last impacts fade out naturally.
+        activePlan = null
+        lastElapsed = 0
+      }
+      plane.visible = false
+      for (const glow of engineGlows) glow.visible = false
+      muzzleFlash.visible = false
+      drawStreaks()
+      return
+    }
     if (plan !== activePlan || elapsed < lastElapsed - 1e-6) {
       activePlan = plan
       lastElapsed = 0
       resetEffectPools()
-    }
-    if (!plan) {
-      plane.visible = false
-      for (const glow of engineGlows) glow.visible = false
-      drawStreaks()
-      return
     }
     const t = Math.max(0, Math.min(plan.duration, elapsed))
     const pose = a10PlanePose(plan, t)

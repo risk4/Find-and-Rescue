@@ -126,6 +126,8 @@ test('A-10 strike clock reports each impact once and re-aims pending targets', (
   assert.equal(hits.length, targets.length)
   assert.equal(ends.length, 1)
   assert.equal(strike.elapsed, plan.duration)
+  assert.equal(strike.active, false, 'the finished pass retires so waves and the next call can resume')
+  assert.equal(strike.plan, null)
   assert.deepEqual(
     hits.map((e) => e.id).sort((a, b) => a - b),
     targets.map((t) => t.id),
@@ -197,6 +199,10 @@ test('A-10 renderer builds without a DOM and animates a full strike pass', () =>
     view.update(plan, Math.min(plan.duration, t), 1 / 30)
   }
   assert.equal(view.group.visible, true)
+  // Once the simulation retires the finished plan, only the aircraft disappears;
+  // lingering blast effects keep fading through the null-plan update.
+  view.update(null, plan.duration, 1 / 30)
+  assert.equal(view.group.children[0].visible, false)
   view.clear()
   view.update(null, 0, 0)
 })

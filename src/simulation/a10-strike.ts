@@ -417,6 +417,8 @@ export class A10Strike {
     if (!this.ended && this.elapsed >= plan.duration) {
       this.ended = true
       events.push({ type: 'end', plan })
+      // Retire the finished pass so waves and the next call-in become available again.
+      this.plan = null
     }
     return events
   }

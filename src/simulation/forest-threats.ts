@@ -2,7 +2,7 @@ import { clamp, randomStream } from './math.ts'
 import { groundHeight } from './terrain.ts'
 import type { TracerTarget } from './guns.ts'
 
-export type ForestThreatKind = 'wolf' | 'bear' | 'tiger' | 'zombie' | 'giant'
+export type ForestThreatKind = 'wolf' | 'bear' | 'tiger' | 'zombie' | 'giant' | 'monster' | 'reaper'
 
 export interface ForestThreatSpec {
   id: ForestThreatKind
@@ -84,6 +84,32 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
     height: 5.6,
     pack: 1,
   },
+  monster: {
+    id: 'monster',
+    label: 'Monster Rimba',
+    // A hulking clawed brute: slower than a bear, but far tougher and hits harder.
+    health: 190,
+    speed: 7,
+    damage: 0.12,
+    attackRange: 4,
+    attackInterval: 1.85,
+    radius: 1.85,
+    height: 3.3,
+    pack: 1,
+  },
+  reaper: {
+    id: 'reaper',
+    label: 'Malaikat Maut',
+    // A fast, relentless stalker whose scythe lands heavy, frequent blows.
+    health: 96,
+    speed: 11.6,
+    damage: 0.105,
+    attackRange: 3,
+    attackInterval: 1.2,
+    radius: 1.05,
+    height: 2.35,
+    pack: 1,
+  },
 }
 
 export const forestThreatKinds = Object.keys(forestThreatSpecs) as ForestThreatKind[]
@@ -94,6 +120,8 @@ export const forestThreatPoints: Record<ForestThreatKind, number> = {
   zombie: 15,
   tiger: 25,
   bear: 35,
+  reaper: 45,
+  monster: 55,
   giant: 80,
 }
 
@@ -122,10 +150,10 @@ export function forestRepairCost(integrity: number, fuel: number) {
 }
 
 /** Expensive TOW missiles in automatic mode are reserved for these targets. */
-export const highValueForestThreatKinds = ['giant', 'bear', 'tiger'] as const
+export const highValueForestThreatKinds = ['giant', 'monster', 'bear', 'tiger'] as const
 
 export const isHighValueForestThreat = (kind: string | undefined) =>
-  kind === 'giant' || kind === 'bear' || kind === 'tiger'
+  kind === 'giant' || kind === 'monster' || kind === 'bear' || kind === 'tiger'
 
 export const isForestThreatKind = (value: unknown): value is ForestThreatKind =>
   typeof value === 'string' && value in forestThreatSpecs
@@ -166,7 +194,7 @@ export interface ForestThreatEvent {
 
 export const forestBounds = { x: 2000, z: 2000 }
 export const forestMissionSeconds = 300
-export const maxForestThreats = 24
+export const maxForestThreats = 28
 const maxWaveSize = 18
 
 /** Radius in metres over which a TOW warhead's blast reaches beyond its target. */
@@ -191,14 +219,16 @@ export function forestBlastFalloff(distance: number, radius = forestTowBlastRadi
 // until maxWaveSize, adding reinforcements from the escalation cycle.
 const wavePatterns: ForestThreatKind[][] = [
   ['wolf', 'wolf', 'wolf', 'bear'],
-  ['zombie', 'zombie', 'zombie', 'wolf', 'wolf'],
-  ['tiger', 'tiger', 'wolf', 'wolf', 'zombie', 'bear'],
-  ['giant', 'bear', 'tiger', 'wolf', 'wolf', 'zombie', 'zombie'],
-  ['tiger', 'bear', 'bear', 'wolf', 'wolf', 'wolf', 'zombie', 'zombie'],
-  ['giant', 'tiger', 'bear', 'wolf', 'wolf', 'wolf', 'zombie', 'zombie', 'zombie'],
+  ['zombie', 'zombie', 'wolf', 'wolf', 'reaper'],
+  ['tiger', 'tiger', 'reaper', 'wolf', 'zombie', 'bear'],
+  ['giant', 'monster', 'reaper', 'tiger', 'bear', 'wolf', 'zombie'],
+  ['monster', 'monster', 'tiger', 'bear', 'reaper', 'wolf', 'wolf', 'zombie'],
+  ['giant', 'monster', 'tiger', 'bear', 'reaper', 'wolf', 'wolf', 'zombie', 'zombie'],
 ]
 
-const escalationCycle: ForestThreatKind[] = ['wolf', 'zombie', 'tiger', 'bear', 'zombie', 'wolf', 'giant', 'tiger']
+const escalationCycle: ForestThreatKind[] = [
+  'wolf', 'reaper', 'zombie', 'tiger', 'monster', 'bear', 'zombie', 'wolf', 'giant', 'reaper', 'monster', 'tiger',
+]
 
 /** Largest number of threats allowed to share the forest at mission time t. */
 export function forestThreatCap(elapsedSeconds: number) {

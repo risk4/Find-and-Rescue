@@ -488,6 +488,8 @@ async function launch() {
       forestKills++
       sound.beast('dead', threatPan(x, z), size)
       if (event.kind === 'giant') notify('Raksasa rimba berhasil dihentikan', 2400)
+      else if (event.kind === 'monster') notify('Monster rimba berhasil dihentikan', 2200)
+      else if (event.kind === 'reaper') notify('Malaikat maut berhasil dihentikan', 2200)
       announceAirSupportReady(pointsBefore)
     } else {
       sound.beast('hit', threatPan(x, z), size)

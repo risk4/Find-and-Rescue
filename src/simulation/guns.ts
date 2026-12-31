@@ -291,6 +291,8 @@ export type ThreatKind =
   | 'tiger'
   | 'zombie'
   | 'giant'
+  | 'monster'
+  | 'reaper'
 
 /** A target volume that a tracer can strike during a frame. */
 export interface TracerTarget {

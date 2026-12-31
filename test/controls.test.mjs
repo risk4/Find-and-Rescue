@@ -135,5 +135,5 @@ test('HUD weapon selector buttons and main loop drive the Bradley loadout', () =
   assert.match(main, /launchForestTow\(nearestTowTarget\(dir, towSpec\.range, targets\), dir\)/, 'manual TOW fire is not restricted')
   assert.doesNotMatch(main, /selectedWeapon === 'tow' \|\| heavy/)
   assert.ok(forestHud.includes('Tembak otomatis senjata terpilih'))
-  assert.ok(forestHud.includes('Saat otomatis, TOW hanya ditembakkan ke raksasa rimba, beruang, atau harimau'))
+  assert.ok(forestHud.includes('Saat otomatis, TOW hanya ditembakkan ke raksasa rimba, monster rimba, beruang, atau harimau'))
 })

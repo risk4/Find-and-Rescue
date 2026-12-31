@@ -28,12 +28,12 @@ import {
 } from '../src/simulation/forest-weather.ts'
 import { MudSpray } from '../src/render/mud-spray.ts'
 
-test('automatic TOW fire reserves missiles for giant, bear and tiger threats', () => {
-  assert.deepEqual([...highValueForestThreatKinds].sort(), ['bear', 'giant', 'tiger'])
-  for (const kind of ['giant', 'bear', 'tiger']) {
+test('automatic TOW fire reserves missiles for giant, monster, bear and tiger threats', () => {
+  assert.deepEqual([...highValueForestThreatKinds].sort(), ['bear', 'giant', 'monster', 'tiger'])
+  for (const kind of ['giant', 'monster', 'bear', 'tiger']) {
     assert.equal(isHighValueForestThreat(kind), true, `${kind} justifies a TOW`)
   }
-  for (const kind of ['wolf', 'zombie', 'shark', undefined]) {
+  for (const kind of ['wolf', 'zombie', 'reaper', 'shark', undefined]) {
     assert.equal(isHighValueForestThreat(kind), false, `${kind} does not justify a TOW`)
   }
 })

@@ -183,7 +183,7 @@ function makeAssignment(
 }
 
 const prefersBomb = (kind: string | undefined) =>
-  kind === 'giant' || kind === 'bear' || kind === 'tiger'
+  kind === 'giant' || kind === 'monster' || kind === 'bear' || kind === 'tiger'
 
 /**
  * Plans the last-five-seconds air strike: one low pass over the player and a

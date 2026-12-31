@@ -102,8 +102,8 @@ export function formatForestProgress(remaining: number, totalSeconds = forestMis
 }
 
 const forestHelpHtml = [
-  `<p>Bertahanlah selama ${forestMissionSeconds / 60} menit di hutan. Semakin lama Anda bertahan, gelombang ancaman semakin besar dan datang lebih cepat. Gerombolan serigala, beruang, harimau Siberia, zombie, dan raksasa rimba mengejar kendaraan Anda dan menyerang dari jarak dekat. Kendaraan tempur dapat menembak mereka; Ford F-150 tidak bersenjata sehingga harus mengandalkan kecepatan dan jarak.</p>`,
-  '<p>Setiap ancaman yang dieliminasi memberi poin: Serigala 10, Zombie 15, Harimau Siberia 25, Beruang 35, Raksasa Rimba 80. Setelah poin mencapai 100, tombol <b>Bantuan Udara</b> di HUD dapat ditekan untuk memanggil pesawat A-10 Warthog yang mengebom dan menembaki semua ancaman yang tersisa; setiap panggilan menukarkan 100 poin.</p>',
+  `<p>Bertahanlah selama ${forestMissionSeconds / 60} menit di hutan. Semakin lama Anda bertahan, gelombang ancaman semakin besar dan datang lebih cepat. Gerombolan serigala, beruang, harimau Siberia, zombie, malaikat maut, monster rimba, dan raksasa rimba mengejar kendaraan Anda dan menyerang dari jarak dekat. Kendaraan tempur dapat menembak mereka; Ford F-150 tidak bersenjata sehingga harus mengandalkan kecepatan dan jarak.</p>`,
+  '<p>Setiap ancaman yang dieliminasi memberi poin: Serigala 10, Zombie 15, Harimau Siberia 25, Beruang 35, Malaikat Maut 45, Monster Rimba 55, Raksasa Rimba 80. Setelah poin mencapai 100, tombol <b>Bantuan Udara</b> di HUD dapat ditekan untuk memanggil pesawat A-10 Warthog yang mengebom dan menembaki semua ancaman yang tersisa; setiap panggilan menukarkan 100 poin.</p>',
   '<p>Poin yang sama dipakai untuk tombol <b>Perbaikan</b> di HUD: biaya pemulihan integritas dan pengisian ulang bahan bakar mengikuti tingkat kerusakan serta bahan bakar yang hilang (maksimal 80 poin) dan gratis saat keduanya masih penuh. Jika poin belum cukup, hentikan ancaman terlebih dahulu.</p>',
   '<p>Di 5 detik terakhir, pesawat tempur A-10 Warthog datang sebagai bantuan: ia mengebom dan menembaki semua ancaman hutan yang tersisa. Bertahanlah hingga hitungan 05:00 habis untuk memenangkan misi dan melihat ucapan selamat.</p>',
   '<p>Panduan ini dapat dibuka kapan saja lewat <b>Pengaturan → Bantuan</b> atau tombol <b>H</b>.</p>',
@@ -111,7 +111,7 @@ const forestHelpHtml = [
   '<ul>',
   '<li><b>W / S</b> Percepat / rem · <b>A / D</b> Kemudi</li>',
   '<li><b>Q</b> Tembak senjata terpilih (tahan) · <b>1 / 2 / 3 / 4</b> Pilih M242 25 mm / M240C 7.62 mm / TOW / semua senjata · <b>X</b> Ganti senjata</li>',
-  '<li><b>V</b> Tembak otomatis senjata terpilih untuk ancaman hutan dari segala arah. Saat otomatis, TOW hanya ditembakkan ke raksasa rimba, beruang, atau harimau.</li>',
+  '<li><b>V</b> Tembak otomatis senjata terpilih untuk ancaman hutan dari segala arah. Saat otomatis, TOW hanya ditembakkan ke raksasa rimba, monster rimba, beruang, atau harimau.</li>',
   '<li><b>P</b> Ganti kamera POV · <b>R</b> Reset kamera · <b>H</b> Bantuan · <b>Spasi</b> Jeda</li>',
   '<li><b>M</b> Suara · <b>F</b> Layar penuh</li>',
   '</ul>',

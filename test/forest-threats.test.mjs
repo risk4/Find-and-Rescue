@@ -36,28 +36,41 @@ function advance(threats, seconds, player = { x: 0, z: 0 }) {
   return events
 }
 
-test('Forest threat catalog covers wolves, bears, tigers, zombies and a mythic giant', () => {
-  assert.deepEqual([...forestThreatKinds].sort(), ['bear', 'giant', 'tiger', 'wolf', 'zombie'])
+test('Forest threat catalog covers beasts, undead, a brute monster and a grim reaper', () => {
+  assert.deepEqual([...forestThreatKinds].sort(), ['bear', 'giant', 'monster', 'reaper', 'tiger', 'wolf', 'zombie'])
   for (const kind of forestThreatKinds) {
     const spec = forestThreatSpecs[kind]
     assert.equal(spec.id, kind)
     assert.ok(spec.health > 0 && spec.speed > 0 && spec.damage > 0)
     assert.ok(spec.attackRange > 0 && spec.radius > 0 && spec.height > 0)
     assert.ok(spec.pack >= 1)
+    assert.ok(spec.label.length > 0)
   }
   assert.ok(forestThreatSpecs.giant.health > forestThreatSpecs.bear.health)
+  assert.ok(forestThreatSpecs.monster.health > forestThreatSpecs.bear.health)
+  assert.ok(forestThreatSpecs.monster.health < forestThreatSpecs.giant.health)
+  assert.ok(forestThreatSpecs.reaper.speed > forestThreatSpecs.bear.speed)
+  assert.ok(forestThreatSpecs.reaper.damage > forestThreatSpecs.bear.damage)
   assert.ok(forestThreatSpecs.tiger.speed > forestThreatSpecs.zombie.speed)
   const openingSizes = [1, 2, 3, 4, 5, 6].map((wave) => waveComposition(wave).length)
   assert.deepEqual(openingSizes, [4, 5, 6, 7, 8, 9])
   assert.ok(waveComposition(4).includes('giant'))
+  assert.ok(waveComposition(4).includes('monster'), 'the brute monster debuts alongside the giant')
+  assert.ok(waveComposition(4).includes('reaper'), 'the reaper joins the fourth wave')
   let previousSize = 0
+  const seen = new Set()
   for (let wave = 1; wave <= 15; wave++) {
-    const size = waveComposition(wave).length
-    assert.ok(size > previousSize, `wave ${wave} should bring more threats than the previous wave`)
-    previousSize = size
+    const composition = waveComposition(wave)
+    for (const kind of composition) seen.add(kind)
+    assert.ok(composition.length > previousSize, `wave ${wave} should bring more threats than the previous wave`)
+    previousSize = composition.length
+  }
+  for (const kind of forestThreatKinds) {
+    assert.ok(seen.has(kind), `${kind} appears during the opening waves`)
   }
   assert.equal(waveComposition(15).length, 18)
   assert.equal(waveComposition(20).length, 18, 'late waves stay within the per-wave cap')
+  assert.ok(waveComposition(12).some((kind) => kind === 'monster' || kind === 'reaper'))
   assert.equal(forestMissionSeconds, 300)
   assert.ok(maxForestThreats >= 24 && forestBounds.x > 0 && forestBounds.z > 0)
 })
@@ -449,7 +462,9 @@ test('Eliminating forest threats awards points that fund the A-10 call-in', () =
   assert.equal(forestAirSupportCost, 100)
   assert.deepEqual(Object.keys(forestThreatPoints).sort(), [...forestThreatKinds].sort())
   for (const kind of forestThreatKinds) assert.ok(forestThreatPoints[kind] > 0)
-  assert.ok(forestThreatPoints.giant > forestThreatPoints.bear)
+  assert.ok(forestThreatPoints.giant > forestThreatPoints.monster)
+  assert.ok(forestThreatPoints.monster > forestThreatPoints.reaper)
+  assert.ok(forestThreatPoints.reaper > forestThreatPoints.bear)
   assert.ok(forestThreatPoints.bear > forestThreatPoints.tiger)
   assert.ok(forestThreatPoints.tiger > forestThreatPoints.zombie)
   assert.ok(forestThreatPoints.zombie > forestThreatPoints.wolf)
@@ -531,4 +546,37 @@ test('Zombie uses the rigged walking GLB and its walk clip loops in place', () =
     assert.ok(Math.abs(walked[index] - expected) < 1e-4, 'vertical bob is preserved')
   }
   assert.deepEqual([...clip.tracks[1].values], [0, 2, 0, 0, 2.5, 1, 0, 2, 2], 'other bones are untouched')
+})
+
+test('Monster and reaper threats load their new GLB models with isolated meshes and clips', () => {
+  const view = readFileSync(new URL('../src/render/forest-threats.ts', import.meta.url), 'utf8')
+  assert.match(view, /url: 'models\/forest-threats\/monster\.glb'/)
+  assert.match(view, /url: 'models\/forest-threats\/grim_reaper_monster\.glb'/)
+  // The monster file is a diorama; only the brute mesh is kept.
+  assert.match(view, /meshes: \['Object_11'\]/)
+  assert.match(view, /if \(asset\.meshes\)/)
+  assert.match(view, /node\.removeFromParent\(\)/)
+  // The reaper animates between its run cycle and scythe attack.
+  assert.match(view, /moveClip: 'run'/)
+  assert.match(view, /attackClip: 'attack'/)
+  assert.match(view, /poseClip: 'run'/)
+  // Procedural stand-ins exist while the GLBs load and for document-less tests.
+  assert.match(view, /case 'monster':\s*return makeMonster\(\)/)
+  assert.match(view, /case 'reaper':\s*return makeReaper\(\)/)
+  assert.ok(existsSync(new URL('../models/forest-threats/monster.glb', import.meta.url)))
+  assert.ok(existsSync(new URL('../models/forest-threats/grim_reaper_monster.glb', import.meta.url)))
+
+  const threats = new ForestThreats(0x77)
+  const monster = threats.seedAmbient('monster', 0, -40, 0)
+  const reaper = threats.seedAmbient('reaper', 6, -40, 0)
+  assert.equal(monster.health, forestThreatSpecs.monster.health)
+  assert.equal(reaper.health, forestThreatSpecs.reaper.health)
+  const view3d = makeForestThreatView()
+  view3d.update(threats.list, 0.6, 1 / 60)
+  const roots = view3d.group.children.slice(18)
+  assert.equal(roots.length, 2, 'both new threats build renderable placeholders without a DOM')
+  for (const root of roots) {
+    assert.ok(root.children.some((child) => child.type === 'Mesh' && child.geometry?.type === 'RingGeometry'))
+    assert.ok(root.children.some((child) => child.type === 'Sprite'))
+  }
 })

@@ -48,6 +48,14 @@ const materials = {
   giantMoss: new MeshStandardMaterial({ color: 0x3f5c36, roughness: 1, flatShading: true }),
   giantWood: new MeshStandardMaterial({ color: 0x4c3826, roughness: 1 }),
   giantRock: new MeshStandardMaterial({ color: 0x6d6b60, roughness: 1, flatShading: true }),
+  monsterSkin: new MeshStandardMaterial({ color: 0x283b9c, roughness: 0.78 }),
+  monsterHide: new MeshStandardMaterial({ color: 0x18225f, roughness: 0.85 }),
+  monsterClaw: new MeshStandardMaterial({ color: 0x9c2c24, roughness: 0.8 }),
+  monsterHorn: new MeshStandardMaterial({ color: 0xd98a3a, roughness: 0.65 }),
+  reaperCloak: new MeshStandardMaterial({ color: 0x262220, roughness: 0.95 }),
+  reaperHood: new MeshStandardMaterial({ color: 0x161413, roughness: 1 }),
+  reaperBone: new MeshStandardMaterial({ color: 0xd8d2c2, roughness: 0.7 }),
+  reaperScythe: new MeshStandardMaterial({ color: 0x5b6068, roughness: 0.45, metalness: 0.6 }),
   eye: new MeshStandardMaterial({ color: 0xff5326, emissive: 0x9c2200, emissiveIntensity: 1.4 }),
 }
 
@@ -167,6 +175,8 @@ type ThreatModelAsset = {
   rotationY: number
   /** Height in metres after scaling; omitted keeps the file's native scale. */
   height?: number
+  /** Mesh node names to keep from a multi-mesh file; omitted keeps every mesh. */
+  meshes?: string[]
   /** Loop played while moving; `null` keeps the mesh still. */
   moveClip: ModelClip | null
   /** Loop played while attacking; falls back to the move clip when omitted. */
@@ -254,6 +264,29 @@ const threatModelAssets: Partial<Record<ForestThreatKind, ThreatModelAsset>> = {
     poseClip: 0,
     // The walk advances about 0.66 m/s at 1.9 m tall; playback speeds up with ground speed.
     strideSpeed: 0.66,
+  },
+  monster: {
+    url: 'models/forest-threats/monster.glb',
+    // The diorama packs a ground plane, props, a rider and a moth; keep only the clawed brute.
+    meshes: ['Object_11'],
+    // The brute faces +Z; turn it onto the -Z forward axis.
+    rotationY: Math.PI,
+    height: 3.3,
+    moveClip: 'Take 001',
+    poseClip: 'Take 001',
+    strideSpeed: 7,
+  },
+  reaper: {
+    url: 'models/forest-threats/grim_reaper_monster.glb',
+    // The reaper faces +Z; turn it onto the -Z forward axis.
+    rotationY: Math.PI,
+    height: 2.35,
+    moveClip: 'run',
+    attackClip: 'attack',
+    poseClip: 'run',
+    // The run cycle covers roughly 4.6 m/s at this height; playback follows ground speed.
+    strideSpeed: 4.6,
+    attackRate: 1.05,
   },
 }
 
@@ -545,6 +578,133 @@ function makeGiant() {
   return { group, legs, arms, rate: 3.3, amplitude: 0.34 }
 }
 
+function makeMonster() {
+  const group = new Group()
+  const legs: Object3D[] = []
+  const arms: Object3D[] = []
+  // Hunched, broad-shouldered brute with heavy clawed legs.
+  for (const side of [-1, 1]) {
+    legs.push(leg(group, side * 0.62, 1.35, 0.06, 0.5, 1.35, 0.62, materials.monsterSkin))
+    part(group, unitSphere, materials.monsterClaw, 0.42, 0.22, 0.62, side * 0.64, 0.14, -0.22)
+    for (let i = -1; i <= 1; i++) {
+      part(group, unitCone, materials.monsterClaw, 0.12, 0.42, 0.12, side * 0.64 + i * 0.22, 0.14, -0.7, -1.35)
+    }
+  }
+  part(group, unitSphere, materials.monsterSkin, 1.0, 1.08, 0.8, 0, 2.2, 0.05)
+  part(group, unitSphere, materials.monsterHide, 0.78, 0.72, 0.6, 0, 2.32, -0.2)
+  part(group, unitSphere, materials.monsterSkin, 0.46, 0.5, 0.48, 0, 2.86, -0.34)
+  part(group, unitSphere, materials.monsterHide, 0.36, 0.26, 0.36, 0, 2.68, -0.58)
+  part(group, unitSphere, materials.eye, 0.075, 0.06, 0.05, -0.19, 2.94, -0.72)
+  part(group, unitSphere, materials.eye, 0.075, 0.06, 0.05, 0.19, 2.94, -0.72)
+  // A crest of orange horns runs from the skull down the spine.
+  part(group, unitCone, materials.monsterHorn, 0.15, 0.85, 0.15, 0, 3.52, -0.16, 0.28)
+  for (let i = 0; i < 4; i++) {
+    const z = 0.05 + i * 0.28
+    part(group, unitCone, materials.monsterHorn, 0.17, 0.72 - i * 0.08, 0.16, 0, 3.15 - i * 0.12, z, 0.65 + i * 0.12)
+  }
+  for (const side of [-1, 1]) {
+    const shoulder = new Group()
+    shoulder.position.set(side * 1.02, 2.5, 0)
+    shoulder.rotation.z = side * 0.22
+    const upper = new Mesh(unitSphere, materials.monsterSkin)
+    upper.scale.set(0.4, 0.78, 0.44)
+    upper.position.y = -0.55
+    upper.castShadow = true
+    shoulder.add(upper)
+    const forearm = new Mesh(unitSphere, materials.monsterClaw)
+    forearm.scale.set(0.34, 0.72, 0.38)
+    forearm.position.set(side * 0.08, -1.35, -0.12)
+    forearm.castShadow = true
+    shoulder.add(forearm)
+    const hand = new Mesh(unitSphere, materials.monsterClaw)
+    hand.scale.set(0.36, 0.28, 0.42)
+    hand.position.set(side * 0.1, -1.9, -0.2)
+    hand.castShadow = true
+    shoulder.add(hand)
+    for (let i = -1; i <= 1; i++) {
+      const claw = new Mesh(unitCone, materials.monsterClaw)
+      claw.scale.set(0.09, 0.52, 0.09)
+      claw.position.set(side * 0.1 + i * 0.18, -2.14, -0.42)
+      claw.rotation.x = -1.9
+      claw.castShadow = true
+      shoulder.add(claw)
+    }
+    group.add(shoulder)
+    arms.push(shoulder)
+  }
+  return { group, legs, arms, rate: 6.2, amplitude: 0.5 }
+}
+
+function makeReaper() {
+  const group = new Group()
+  const legs: Object3D[] = []
+  const arms: Object3D[] = []
+  // Tall hooded robe tapering into a tattered hem.
+  part(group, unitCone, materials.reaperCloak, 0.56, 1.72, 0.48, 0, 0.86, 0.04)
+  part(group, unitSphere, materials.reaperCloak, 0.5, 0.66, 0.4, 0, 1.72, 0.02)
+  part(group, unitCylinder, materials.reaperHood, 0.35, 0.42, 0.34, 0, 2.08, 0)
+  part(group, unitSphere, materials.reaperHood, 0.34, 0.4, 0.36, 0, 2.24, -0.02)
+  // Skull face sunk inside the hood with burning eyes.
+  part(group, unitSphere, materials.reaperBone, 0.21, 0.25, 0.2, 0, 2.14, -0.2)
+  part(group, unitSphere, materials.reaperHood, 0.17, 0.13, 0.14, 0, 1.98, -0.24)
+  part(group, unitSphere, materials.eye, 0.045, 0.04, 0.04, -0.085, 2.18, -0.37)
+  part(group, unitSphere, materials.eye, 0.045, 0.04, 0.04, 0.085, 2.18, -0.37)
+  for (const side of [-1, 1]) {
+    legs.push(leg(group, side * 0.2, 0.42, 0.02, 0.2, 0.42, 0.26, materials.reaperHood))
+  }
+  // Left sleeve hangs at the side while the right arm carries the scythe.
+  const sleeve = new Group()
+  sleeve.position.set(-0.5, 1.92, 0)
+  sleeve.rotation.z = -0.16
+  const cloth = new Mesh(unitCylinder, materials.reaperCloak)
+  cloth.scale.set(0.17, 0.86, 0.17)
+  cloth.position.y = -0.43
+  cloth.castShadow = true
+  sleeve.add(cloth)
+  const hand = new Mesh(unitSphere, materials.reaperBone)
+  hand.scale.set(0.11, 0.13, 0.11)
+  hand.position.y = -0.88
+  sleeve.add(hand)
+  group.add(sleeve)
+  arms.push(sleeve)
+
+  const weaponArm = new Group()
+  weaponArm.position.set(0.5, 1.92, 0)
+  weaponArm.rotation.z = 0.12
+  const sleeveR = new Mesh(unitCylinder, materials.reaperCloak)
+  sleeveR.scale.set(0.17, 0.82, 0.17)
+  sleeveR.position.set(0.04, -0.4, -0.08)
+  sleeveR.rotation.x = -0.35
+  sleeveR.castShadow = true
+  weaponArm.add(sleeveR)
+  const grip = new Mesh(unitSphere, materials.reaperBone)
+  grip.scale.set(0.12, 0.13, 0.12)
+  grip.position.set(0.06, -0.82, -0.3)
+  weaponArm.add(grip)
+  // Long dark haft with a broad curved blade at the top.
+  const haft = new Mesh(unitCylinder, materials.reaperScythe)
+  haft.scale.set(0.045, 2.75, 0.045)
+  haft.position.set(0.08, 0.1, -0.34)
+  haft.rotation.x = 0.16
+  haft.castShadow = true
+  weaponArm.add(haft)
+  const blade = new Mesh(unitBox, materials.reaperScythe)
+  blade.scale.set(0.1, 0.14, 1.2)
+  blade.position.set(0.08, 1.5, -0.96)
+  blade.rotation.x = 0.2
+  blade.castShadow = true
+  weaponArm.add(blade)
+  const tip = new Mesh(unitCone, materials.reaperScythe)
+  tip.scale.set(0.1, 0.62, 0.1)
+  tip.position.set(0.08, 1.36, -1.68)
+  tip.rotation.x = -1.35
+  tip.castShadow = true
+  weaponArm.add(tip)
+  group.add(weaponArm)
+  arms.push(weaponArm)
+  return { group, legs, arms, rate: 8.5, amplitude: 0.55 }
+}
+
 function build(kind: ForestThreatKind) {
   switch (kind) {
     case 'wolf':
@@ -557,6 +717,10 @@ function build(kind: ForestThreatKind) {
       return makeZombie()
     case 'giant':
       return makeGiant()
+    case 'monster':
+      return makeMonster()
+    case 'reaper':
+      return makeReaper()
   }
 }
 
@@ -648,6 +812,15 @@ export function makeForestThreatView() {
       .loadAsync(new URL(asset.url, document.baseURI).href)
       .then((gltf) => {
         const model = gltf.scene
+        // Multi-mesh diorama files bundle scenery around the creature; keep only the listed meshes.
+        if (asset.meshes) {
+          const keep = new Set(asset.meshes)
+          const drop: Object3D[] = []
+          model.traverse((node) => {
+            if (node instanceof Mesh && !keep.has(node.name)) drop.push(node)
+          })
+          for (const node of drop) node.removeFromParent()
+        }
         // The mixamo walk carries its own forward travel; drive it from the simulation instead.
         if (kind === 'zombie') for (const clip of gltf.animations) removeRootMotion(clip)
         model.updateMatrixWorld(true)
@@ -743,7 +916,7 @@ export function makeForestThreatView() {
         root.add(ring)
         const alert = createAlertBadge()
         const badge = new Sprite(alert.material)
-        const badgeSize = threat.kind === 'giant' ? 1.35 : 0.85
+        const badgeSize = threat.kind === 'giant' ? 1.35 : threat.kind === 'monster' ? 1.05 : 0.85
         badge.scale.set(badgeSize, badgeSize, 1)
         badge.position.y = spec.height + 0.85
         root.add(badge)
@@ -812,7 +985,7 @@ export function makeForestThreatView() {
           const base = threat.kind === 'zombie' ? -1.28 : 0
           arm.rotation.x = base + (moving ? Math.sin(stride * 0.5 + index * Math.PI) * 0.14 : Math.sin(time * 5) * 0.08)
         })
-        if (moving) bounce = Math.abs(Math.sin(stride)) * (threat.kind === 'giant' ? 0.12 : 0.05)
+        if (moving) bounce = Math.abs(Math.sin(stride)) * (threat.kind === 'giant' ? 0.12 : threat.kind === 'monster' ? 0.09 : 0.05)
       }
       updateAlertBadge(
         entry.alert,

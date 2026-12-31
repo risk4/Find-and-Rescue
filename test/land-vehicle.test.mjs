@@ -52,6 +52,28 @@ test('land vehicle guns carry real-world ready magazines and a reload pause', ()
   assert.ok(landVehicleGunSpecs['m2-bradley'].reload >= landVehicleGunSpecs.humvee.reload)
 })
 
+test('Turret rings slew stably onto a target hovering close overhead', () => {
+  for (const id of ['humvee', 'lynx-kf41', 'm2-bradley']) {
+    const vehicle = new LandVehicle(id)
+    vehicle.place(0, 0, 0)
+    vehicle.step(dt, { thrust: 0, turn: 0 }, flat())
+    const turret = vehicle.turret
+    const pivot = vehicle.local(new Vector3(), ...turret.pivot)
+    // Rhamph attack position directly behind the ring, a few metres away:
+    // aiming at the target itself converges where a muzzle-relative bearing would not.
+    let error = vehicle.traverseTurretToward(pivot.x, pivot.z + 3.3, dt)
+    for (let i = 0; i < 300 && Math.abs(error) > 1e-9; i++) {
+      error = vehicle.traverseTurretToward(pivot.x, pivot.z + 3.3, dt)
+    }
+    assert.ok(Math.abs(error) < 1e-9, `${id} ring settles on the target bearing`)
+    assert.ok(Math.abs(Math.abs(vehicle.turretYaw) - Math.PI) < 1e-6, `${id} ring faces a target 3.3 m behind`)
+    // A target straight over the ring has no horizontal bearing: hold yaw and report ready.
+    const yaw = vehicle.turretYaw
+    assert.equal(vehicle.traverseTurretToward(pivot.x, pivot.z, dt), 0)
+    assert.equal(vehicle.turretYaw, yaw)
+  }
+})
+
 test('armed land vehicles carry full-circle turrets and rotate their muzzles around the ring', () => {
   assert.equal(landVehicleTurrets.f150, undefined)
   for (const id of ['humvee', 'lynx-kf41', 'm2-bradley']) {
@@ -62,6 +84,8 @@ test('armed land vehicles carry full-circle turrets and rotate their muzzles aro
     assert.ok(gun, `${id} is armed`)
     assert.equal(turret, landVehicleTurrets[id])
     assert.equal(turret.arc.azimuth, Math.PI, `${id} turret covers a full 360 degrees`)
+    assert.ok(turret.arc.raised >= Math.PI / 2 - 1e-9, `${id} turret elevates straight up for overhead flyers`)
+    assert.ok(turret.arc.depressed <= -Math.PI / 2 + 1e-9, `${id} turret depresses to engage dives underneath`)
     assert.ok(turret.traverse > 0.5, `${id} turret traverses at a useful speed`)
     assert.ok(gun.muzzle[2] < turret.pivot[2], `${id} muzzle sits ahead of the ring`)
 

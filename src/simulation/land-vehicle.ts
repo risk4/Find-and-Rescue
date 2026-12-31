@@ -128,21 +128,24 @@ export interface TurretSpec {
   arc: { azimuth: number; depressed: number; raised: number }
 }
 
+// Both elevation limits reach the full sphere (PI/2 up and down) so the
+// turret can keep engaging flyers such as a rhamphorhynchus hovering or
+// diving directly above the muzzle, even when the muzzle sits above it.
 export const landVehicleTurrets: Partial<Record<LandVehicleModel, TurretSpec>> = {
   humvee: {
     pivot: [0, 2.05, -0.2],
     traverse: 2.4,
-    arc: { azimuth: Math.PI, depressed: -1.15, raised: 0.6 },
+    arc: { azimuth: Math.PI, depressed: -Math.PI / 2, raised: Math.PI / 2 },
   },
   'lynx-kf41': {
     pivot: [0, 2.35, 0.41],
     traverse: 1.9,
-    arc: { azimuth: Math.PI, depressed: -1.15, raised: 0.6 },
+    arc: { azimuth: Math.PI, depressed: -Math.PI / 2, raised: Math.PI / 2 },
   },
   'm2-bradley': {
     pivot: [0.08, 2.45, 0.5],
     traverse: 2,
-    arc: { azimuth: Math.PI, depressed: -1.15, raised: 0.6 },
+    arc: { azimuth: Math.PI, depressed: -Math.PI / 2, raised: Math.PI / 2 },
   },
 }
 
@@ -333,6 +336,7 @@ export interface LandWorld {
 export const defaultLandWorld: LandWorld = { height: groundHeight, grip: surfaceGrip, drag: surfaceDrag }
 
 const wrapAngle = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
+const turretScratch = new Vector3()
 const GRAVITY = 9.81
 
 /** A TOW missile in guided flight toward a locked threat. */
@@ -752,6 +756,23 @@ export class LandVehicle {
     const limit = this.turret.traverse * Math.max(0, dt)
     this.turretYaw = wrapAngle(this.turretYaw + clamp(delta, -limit, limit))
     return wrapAngle(desired - this.turretYaw)
+  }
+
+  /**
+   * Slews the turret ring toward a world-space point's horizontal bearing from
+   * the ring pivot and returns the remaining azimuth error in rad. Aiming the
+   * ring at the target itself, rather than at the aim direction from the moving
+   * muzzle, stays stable when a flyer hovers or dives nearly straight overhead.
+   */
+  traverseTurretToward(x: number, z: number, dt: number) {
+    if (!this.turret) return 0
+    const pivot = this.local(turretScratch, ...this.turret.pivot)
+    const dx = x - pivot.x
+    const dz = z - pivot.z
+    // A target directly over the ring has no horizontal bearing; any yaw is on
+    // target, so hold the current one and report alignment.
+    if (dx * dx + dz * dz < 0.01) return 0
+    return this.traverseTurret([dx, 0, dz], dt)
   }
 
   /** Brings the turret back onto the hull's forward bearing at traverse speed. */

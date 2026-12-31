@@ -1567,9 +1567,16 @@ async function launch() {
                 )
                 if (pick.fire) {
                   // Full-circle traverse: the turret slews to flank or rear threats
-                  // first and opens fire as soon as the bore is on the lead point.
+                  // first and opens fire as soon as the bore is on the target.
+                  // The ring aims at the target itself rather than at the shot
+                  // direction from the muzzle, so a flyer hovering almost straight
+                  // overhead still gets a stable firing solution.
                   turretEngaged = true
-                  const error = landVehicle.traverseTurret(pick.fire.dir, dt)
+                  const error = landVehicle.traverseTurretToward(
+                    pick.fire.targetX,
+                    pick.fire.targetZ,
+                    dt,
+                  )
                   if (Math.abs(error) <= TURRET_ALIGNMENT) {
                     if (allWeapons) {
                       if (forestGun) {

@@ -39,6 +39,9 @@ export interface Solution {
   /** Unit vector in world space that sends a round onto the lead point. */
   dir: [number, number, number]
   distance: number
+  /** Current world position of the target body, for slewing a turret ring at the target itself. */
+  targetX: number
+  targetZ: number
 }
 
 export interface Aim {
@@ -161,8 +164,17 @@ export function lead(
     const dx = tx - mount.x
     const dz = tz - mount.z
     flat = Math.hypot(dx, dz)
-    if (flat < 0.5) return null
     const h = ty - mount.y
+    if (flat < 0.5) {
+      // Nearly straight overhead (or below): no low-angle arc exists, so aim
+      // directly at the target. At these metres of range the flight is so short
+      // that gravity barely bends the round, and a hovering flyer above the
+      // turret stays engageable instead of reading as "no solution".
+      const distance = Math.hypot(flat, h)
+      if (distance < 0.05 || distance > mount.range * 0.95) return null
+      if (flat < 1e-6) return { dir: [0, h >= 0 ? 1 : -1, 0], distance }
+      return { dir: [dx / distance, h / distance, dz / distance], distance }
+    }
     // Air drag lowers the average speed over the flight; use that speed for the arc.
     const path = flat / Math.cos(theta)
     v = drag > 0 ? (drag * path * mount.speed) / (Math.exp(drag * path) - 1) : mount.speed
@@ -247,6 +259,8 @@ export function pickTarget(
           id: threat.id,
           dir: solution.dir,
           distance: solution.distance,
+          targetX: threat.x,
+          targetZ: threat.z,
         },
         blocked: false,
       }

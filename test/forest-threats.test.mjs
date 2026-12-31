@@ -458,6 +458,79 @@ test('Turrets on armed forest vehicles slew onto a rear threat before firing fro
   }
 })
 
+test('M2 Bradley guns engage and destroy a rhamphorhynchus flying and diving overhead', () => {
+  const dt = 1 / 60
+  const ground = { height: groundHeight, grip: () => 0.8, drag: () => 0.04 }
+  // Spawns cover a rhamph approaching from behind, almost straight overhead and from the flank.
+  for (const spawn of [[0, 30], [4, 4], [25, 0]]) {
+    const vehicle = new LandVehicle('m2-bradley')
+    vehicle.place(0, 0, 0)
+    vehicle.step(dt, { thrust: 0, turn: 0 }, ground)
+    const threats = new ForestThreats(0x2f6e2b1d, 1, 'creature')
+    const flyer = threats.seedAmbient('rhamph', spawn[0], spawn[1], Math.atan2(-spawn[0], spawn[1]) || 0)
+    const gun = new Gun(vehicle.gun, 7)
+    const coax = new Gun(vehicle.secondaryGun, 9)
+    const gunSpec = vehicle.gun
+    const carrier = {
+      attitude: vehicle.attitude,
+      velocity: vehicle.velocity,
+      local: (out, x, y, z) => vehicle.turretLocal(out, x, y, z),
+    }
+    const muzzle = new Vector3()
+    const tracers = []
+    const casings = []
+    let blocked = 0
+    let hits = 0
+    let killedAt = -1
+    for (let tick = 0; tick < 360 && flyer.health > 0; tick++) {
+      const t = tick * dt
+      threats.update(dt, vehicle.position, false)
+      const targets = threats.targets().map((target) => {
+        const threat = threats.list.find((item) => item.id === target.id)
+        return threat ? { ...target, vx: threat.vx, vz: threat.vz } : target
+      })
+      vehicle.turretLocal(muzzle, ...gunSpec.muzzle)
+      const pick = pickTarget(
+        {
+          x: muzzle.x,
+          y: muzzle.y,
+          z: muzzle.z,
+          heading: vehicle.heading,
+          speed: gunSpec.speed,
+          range: gunSpec.range,
+          arc: vehicle.turret.arc,
+        },
+        threats.list,
+        targets,
+      )
+      if (pick.fire) {
+        const error = vehicle.traverseTurretToward(pick.fire.targetX, pick.fire.targetZ, dt)
+        if (Math.abs(error) <= 0.035) {
+          gun.update(dt, carrier, true, tracers, casings, pick.fire.dir)
+          coax.update(dt, carrier, true, tracers, casings, pick.fire.dir)
+        }
+      } else {
+        vehicle.centerTurret(dt)
+        if (pick.blocked) blocked++
+      }
+      stepTracers(tracers, dt, ground, undefined, {
+        list: targets,
+        hit(target, _x, _y, _z, _vx, _vy, _vz, _width, damage, round) {
+          if (target.id !== flyer.id) return
+          hits++
+          const event = threats.hit(target.id, damage, round)
+          if (event?.type === 'killed' && killedAt < 0) killedAt = t
+        },
+      })
+    }
+    assert.equal(blocked, 0, `the Bradley never reports the rhamph from ${spawn} as blocked`)
+    assert.ok(gun.shots > 0 && coax.shots > 0, `both the 25 mm and 7.62 mm guns fire from ${spawn}`)
+    assert.ok(hits > 0, `Bradley rounds hit the rhamph from ${spawn}`)
+    assert.ok(!threats.list.some((item) => item.kind === 'rhamph'), `the rhamph from ${spawn} is destroyed`)
+    assert.ok(killedAt >= 0 && killedAt < 6, `the rhamph from ${spawn} falls within six seconds`)
+  }
+})
+
 test('Forest chase camera tracks elevated terrain instead of clipping below it', () => {
   const camera = new Chase()
   camera.resize(16 / 9)

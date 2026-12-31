@@ -39,6 +39,16 @@ test('Forest auto-fire copy describes the full-circle turret', () => {
   assert.match(shell, /membidik dan menembak ancaman dari segala arah secara otomatis/)
 })
 
+test('Forest auto-fire slews the turret ring at the target so overhead flyers stay engageable', () => {
+  const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
+  assert.match(
+    main,
+    /landVehicle\.traverseTurretToward\(\s*pick\.fire\.targetX,\s*pick\.fire\.targetZ,\s*dt,?\s*\)/,
+    'the auto-fire loop aims the ring at the target itself, not at the muzzle-relative bearing',
+  )
+  assert.ok(forestHud.includes('rhamphorhynchus yang terbang atau menukik di atas kendaraan tetap bisa ditembak'))
+})
+
 test('Controls expose togglePause and resetCamera for the sea HUD toolbar', () => {
   assert.match(controls, /togglePause\(\)/)
   assert.match(controls, /resetCamera\(\)/)

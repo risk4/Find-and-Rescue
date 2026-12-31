@@ -62,6 +62,45 @@ test('Targets beyond the tracer range have no solution', () => {
   assert.equal(lead(mount({ range: 300 }), 0, 0, -400, 0, 0), null)
 })
 
+test('Near-vertical targets overhead get a direct-fire solution instead of reading as blocked', () => {
+  const fullSphere = { azimuth: Math.PI, depressed: -Math.PI / 2, raised: Math.PI / 2 }
+  const m = mount({ y: 2, arc: fullSphere })
+  // Directly above the muzzle: fire straight up, distance is the height gap.
+  const over = lead(m, 0, 45, 0, 0, 0)
+  assert.ok(over, 'a target straight overhead has a firing solution')
+  assert.ok(over.dir[1] > 0.999, 'the round goes straight up')
+  assert.ok(Math.abs(over.distance - 43) < 1e-9)
+  // A flyer hovering just off vertical: the round aims at it.
+  const lean = lead(m, 0.3, 6, -0.2, 0, 0)
+  assert.ok(lean, 'a target hovering nearly overhead has a firing solution')
+  assert.ok(Math.abs(Math.hypot(...lean.dir) - 1) < 1e-9)
+  assert.ok(lean.dir[1] > 0.9 && lean.dir[0] > 0 && lean.dir[2] < 0, 'aims at the overhead flyer')
+  // Range still limits straight-up shots.
+  assert.equal(lead(mount({ range: 30 }), 0, 45, 0, 0, 0), null)
+
+  // With a full-sphere vehicle turret the rhamph attacking overhead is engaged.
+  const rhamph = {
+    kind: 'rhamph',
+    id: 11,
+    state: 'attack',
+    x: 0,
+    y: 2.3,
+    z: 0.2,
+    heading: 0,
+    speed: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+  }
+  const pick = pickTarget(m, [rhamph], [
+    { kind: 'rhamph', id: 11, x: 0, y: 2.3, z: 0.2, radius: 1.15 },
+  ])
+  assert.ok(pick.fire, 'an overhead rhamph is engaged')
+  assert.equal(pick.blocked, false)
+  assert.equal(pick.fire.targetX, 0, 'the solution reports the target position for slewing the ring')
+  assert.equal(pick.fire.targetZ, 0.2)
+})
+
 test('pickTarget prefers a lunging shark and ignores circling ones', () => {
   const m = mount()
   const near = shark({ id: 1, state: 'windup', z: -60 })

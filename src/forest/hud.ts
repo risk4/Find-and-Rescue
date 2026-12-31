@@ -1,5 +1,5 @@
 import type { CameraMode } from '../simulation/camera.ts'
-import { forestMissionSeconds } from '../simulation/forest-threats.ts'
+import { forestAirSupportCost, forestMissionSeconds } from '../simulation/forest-threats.ts'
 import { streamCenterX, terrainHeight, trailCenterX } from '../simulation/terrain.ts'
 
 export interface ForestHudAmmo {
@@ -31,6 +31,12 @@ export interface ForestHudState {
   threatPoints?: readonly ForestHudThreatPoint[]
   threats: number
   kills: number
+  /** Points earned from eliminating threats; funds the air-support call-in. */
+  points?: number
+  /** Points required to call air support; defaults to forestAirSupportCost. */
+  airSupportCost?: number
+  /** True while the A-10 strike pass is in progress. */
+  airSupportActive?: boolean
   /** Ready rounds and reload status of the vehicle's gun; omitted when unarmed. */
   ammo?: ForestHudAmmo
   /** Coaxial machine-gun ammo; omitted on vehicles without a secondary gun. */
@@ -58,6 +64,8 @@ export interface ForestHudActions {
   siren?: (on: boolean) => void
   repair?: () => void
   selectWeapon?: (weapon: ForestWeaponId) => void
+  /** Call in the A-10 air strike when the player has enough points. */
+  airSupport?: () => void
 }
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -91,6 +99,9 @@ export function formatForestProgress(remaining: number, totalSeconds = forestMis
 
 const forestHelpHtml = [
   `<p>Bertahanlah selama ${forestMissionSeconds / 60} menit di hutan. Semakin lama Anda bertahan, gelombang ancaman semakin besar dan datang lebih cepat. Gerombolan serigala, beruang, harimau Siberia, zombie, dan raksasa rimba mengejar kendaraan Anda dan menyerang dari jarak dekat. Kendaraan tempur dapat menembak mereka; Ford F-150 tidak bersenjata sehingga harus mengandalkan kecepatan dan jarak.</p>`,
+  '<p>Setiap ancaman yang dieliminasi memberi poin: Serigala 10, Zombie 15, Harimau Siberia 25, Beruang 35, Raksasa Rimba 80. Setelah poin mencapai 100, tombol <b>Bantuan Udara</b> di HUD dapat ditekan untuk memanggil pesawat A-10 Warthog yang mengebom dan menembaki semua ancaman yang tersisa; setiap panggilan menukarkan 100 poin.</p>',
+  '<p>Di 5 detik terakhir, pesawat tempur A-10 Warthog datang sebagai bantuan: ia mengebom dan menembaki semua ancaman hutan yang tersisa. Bertahanlah hingga hitungan 05:00 habis untuk memenangkan misi dan melihat ucapan selamat.</p>',
+  '<p>Panduan ini dapat dibuka kapan saja lewat <b>Pengaturan → Bantuan</b> atau tombol <b>H</b>.</p>',
   '<h3>Kendali</h3>',
   '<ul>',
   '<li><b>W / S</b> Percepat / rem · <b>A / D</b> Kemudi</li>',
@@ -126,6 +137,7 @@ export class ForestHud {
   private readonly integrityBar = el('forest-integrity-bar')
   private readonly threats = el('forest-threats')
   private readonly kills = el('forest-kills')
+  private readonly points = el('forest-points')
   private readonly ammo = el('forest-ammo')
   private readonly secondaryAmmo = el('forest-secondary-ammo')
   private readonly missileAmmo = el('forest-missile-ammo')
@@ -145,8 +157,12 @@ export class ForestHud {
   private readonly actionCamera = el<HTMLButtonElement>('forest-action-camera')
   private readonly actionSiren = el<HTMLButtonElement>('forest-action-siren')
   private readonly actionRepair = el<HTMLButtonElement>('forest-action-repair')
-  private readonly actionHelp = el<HTMLButtonElement>('forest-action-help')
+  private readonly airSupport = el<HTMLButtonElement>('forest-action-air')
+  private readonly airCost = el('forest-air-cost')
+  private readonly settingsButton = el<HTMLButtonElement>('settings-button')
+  private readonly settingsHelpOpen = el<HTMLButtonElement>('settings-help-open')
   private readonly summary = el('forest-summary')
+  private readonly comicBurst = el('forest-comic-burst')
   private readonly summaryTitle = el('forest-summary-title')
   private readonly summaryText = el('forest-summary-text')
   private readonly summaryTime = el('forest-summary-time')
@@ -177,7 +193,8 @@ export class ForestHud {
       this.actionCamera,
       this.actionSiren,
       this.actionRepair,
-      this.actionHelp,
+      this.airSupport,
+      this.settingsHelpOpen,
       this.weaponPrimary,
       this.weaponSecondary,
       this.weaponTow,
@@ -197,7 +214,11 @@ export class ForestHud {
     })
     this.helpButton.addEventListener('click', () => this.toggleHelp())
     this.helpClose.addEventListener('click', () => this.toggleHelp(false))
-    this.actionHelp.addEventListener('click', () => this.toggleHelp())
+    this.airSupport.addEventListener('click', () => this.actions.airSupport?.())
+    this.settingsHelpOpen.addEventListener('click', () => {
+      window.dispatchEvent(new Event('storm-settings-close'))
+      this.toggleHelp(true)
+    })
     this.pauseButton.addEventListener('click', () => {
       if (!this.actions.pause) return
       this.syncPause(this.actions.pause())
@@ -285,11 +306,40 @@ export class ForestHud {
     this.pauseButton.title = paused ? 'Lanjutkan (Spasi)' : 'Jeda (Spasi)'
   }
 
+  private syncAirSupport(points: number, active: boolean, cost = forestAirSupportCost) {
+    const ready = points >= cost && !active
+    const state = active ? 'active' : ready ? 'ready' : 'waiting'
+    this.points.textContent = String(points)
+    this.points.dataset.ready = String(points >= cost)
+    this.airSupport.dataset.state = state
+    this.airSupport.setAttribute('aria-disabled', String(!ready))
+    this.airSupport.setAttribute('aria-busy', String(active))
+    this.airSupport.title = active
+      ? 'Bantuan udara A-10 Warthog sedang beroperasi'
+      : ready
+        ? `Panggil bantuan udara A-10 Warthog (${cost} poin)`
+        : `Butuh ${cost} poin · kumpulkan dengan menghentikan ancaman (${points}/${cost})`
+    this.airSupport.setAttribute(
+      'aria-label',
+      active
+        ? 'Bantuan udara sedang beroperasi'
+        : ready
+          ? `Bantuan Udara siap dipanggil, ${cost} poin`
+          : `Bantuan Udara, butuh ${cost} poin, terkumpul ${points}`,
+    )
+    this.airCost.textContent = active ? 'Beroperasi…' : `${cost} Poin`
+  }
+
   private toggleHelp(open = this.helpPanel.hidden) {
     if (open) {
       if (this.helpPanel.hidden) {
         const active = document.activeElement
-        this.helpOpener = active instanceof HTMLElement && active !== document.body ? active : null
+        this.helpOpener =
+          active instanceof HTMLElement &&
+          active !== document.body &&
+          !active.closest('#settings-panel')
+            ? active
+            : null
       }
       this.helpPanel.hidden = false
       this.helpButton.setAttribute('aria-expanded', 'true')
@@ -305,6 +355,7 @@ export class ForestHud {
     const opener = this.helpOpener
     this.helpOpener = null
     if (opener?.isConnected) opener.focus({ preventScroll: true })
+    else if (this.settingsButton.offsetParent !== null) this.settingsButton.focus({ preventScroll: true })
     else this.helpButton.focus({ preventScroll: true })
   }
 
@@ -316,6 +367,7 @@ export class ForestHud {
   reset() {
     this.summary.hidden = true
     this.summary.dataset.outcome = ''
+    this.comicBurst.hidden = true
     this.helpPanel.hidden = true
     this.helpButton.setAttribute('aria-expanded', 'false')
     this.helpOpener = null
@@ -332,6 +384,7 @@ export class ForestHud {
     this.setSiren(false)
     this.actions.siren?.(false)
     this.syncPause(false)
+    this.syncAirSupport(0, false)
   }
 
   private ensureTopoTile(cx: number, cz: number) {
@@ -542,6 +595,8 @@ export class ForestHud {
 
     this.threats.textContent = String(state.threats)
     this.kills.textContent = String(state.kills)
+    const airCost = Math.max(1, Math.floor(state.airSupportCost ?? forestAirSupportCost))
+    this.syncAirSupport(Math.max(0, Math.floor(state.points ?? 0)), Boolean(state.airSupportActive), airCost)
     this.progress.textContent = formatForestProgress(state.remaining, state.totalSeconds ?? forestMissionSeconds)
 
     const kmh = Math.round((Number.isFinite(state.speed ?? 0) ? Math.abs(state.speed ?? 0) : 0) * 3.6)
@@ -592,11 +647,12 @@ export class ForestHud {
     const percent = Math.max(0, Math.min(100, Math.round((1 - stats.integrity) * 100)))
     const outcome = stats.survived ? 'success' : 'failed'
     this.summary.dataset.outcome = outcome
+    this.comicBurst.hidden = !stats.survived
     this.summaryTitle.textContent = stats.survived
-      ? 'Bertahan sampai bantuan tiba'
+      ? 'Selamat! Bantuan telah tiba'
       : 'Kendaraan tidak dapat melanjutkan'
     this.summaryText.textContent = stats.survived
-      ? `Kendaraan ${stats.vehicle} bertahan ${formatForestTime(stats.seconds)} di hutan dan bantuan penyelamat sudah tiba.`
+      ? `Kendaraan ${stats.vehicle} bertahan ${formatForestTime(stats.seconds)} di hutan. A-10 Warthog datang tepat waktu dan mengebom serta menembaki semua ancaman yang tersisa. Anda memenangkan misi ini!`
       : `Kendaraan ${stats.vehicle} hancur setelah diserang ancaman hutan. Coba gunakan kendaraan tempur atau jaga jarak dari gerombolan.`
     this.summaryTime.textContent = formatForestTime(stats.seconds)
     this.summaryIntegrity.textContent = `${percent}%`
@@ -604,8 +660,8 @@ export class ForestHud {
     this.summaryKills.textContent = String(stats.kills)
     this.summaryVerdict.textContent = stats.survived
       ? stats.kills > 0
-        ? 'Hutan aman untuk rombongan berikutnya. Ancaman yang berhasil dihentikan tercatat pada ringkasan ini.'
-        : 'Eksplorasi berhasil tanpa bergantung pada senjata. Coba kendaraan tempur untuk menghadapi ancaman hutan.'
+        ? 'Selamat! Hutan aman untuk rombongan berikutnya. Ancaman yang berhasil dihentikan tercatat pada ringkasan ini.'
+        : 'Selamat! Eksplorasi berhasil tanpa bergantung pada senjata. Coba kendaraan tempur untuk menghadapi ancaman hutan.'
       : 'Pilih Humvee, Lynx KF41, atau M2 Bradley untuk menghadapi ancaman dengan senjata, atau gunakan F-150 untuk menjauh lebih cepat.'
     this.summary.hidden = false
     this.restartButton.focus({ preventScroll: true })
@@ -614,5 +670,6 @@ export class ForestHud {
   closeSummary() {
     this.summary.hidden = true
     this.summary.dataset.outcome = ''
+    this.comicBurst.hidden = true
   }
 }

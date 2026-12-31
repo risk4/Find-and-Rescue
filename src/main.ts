@@ -42,6 +42,7 @@ import { MudSpray } from './render/mud-spray.ts'
 import { ForestHud, type ForestHudAmmo, type ForestWeaponId } from './forest/hud.ts'
 import { recordMissionStat } from './landing/stats.ts'
 import { makeForest } from './render/forest.ts'
+import { makeA10StrikeView } from './render/a10.ts'
 import { makeForestThreatView } from './render/forest-threats.ts'
 import { makeLandVehicle } from './render/land-vehicle.ts'
 import { TowMissileView } from './render/tow.ts'
@@ -57,11 +58,15 @@ import { ForestWeather } from './simulation/forest-weather.ts'
 import {
   ForestThreats,
   type ForestThreat,
+  type ForestThreatEvent,
+  forestAirSupportCost,
   forestBounds,
   forestMissionSeconds,
   forestThreatSpecs,
+  forestTowBlastRadius,
   isHighValueForestThreat,
 } from './simulation/forest-threats.ts'
+import { A10Strike, a10StrikeLeadSeconds } from './simulation/a10-strike.ts'
 import { Torpedoes } from './simulation/torpedoes.ts'
 import { groundHeight, surfaceDrag, surfaceGrip } from './simulation/terrain.ts'
 import { crossesHighwayBarrier, highwayBarrierZ } from './simulation/highway-boundary.ts'
@@ -164,6 +169,10 @@ async function launch() {
         )
       : null
   const forestThreatView = environment === 'forest' ? makeForestThreatView() : null
+  // The finale air strike only exists in forest mode; the model preloads at
+  // launch so the Warthog is ready when the last five seconds arrive.
+  const a10Strike = forest ? new A10Strike() : null
+  const a10View = forest ? makeA10StrikeView() : null
   const landingAmbient = { active: true, clock: 0 }
   if (forest) {
     renderer.shadowMap.enabled = true
@@ -263,6 +272,7 @@ async function launch() {
           selectForestWeapon(weapon)
           canvas.focus({ preventScroll: true })
         },
+        airSupport: () => callForestAirSupport(),
       })
     : null
   const hud = forest
@@ -301,6 +311,7 @@ async function launch() {
     scene.add(forest.group, ...(landView ? [landView.group] : []))
     if (forest.environment) scene.environment = forest.environment
     if (forestThreatView) scene.add(forestThreatView.group)
+    if (a10View) scene.add(a10View.group)
     if (mudSpray) scene.add(mudSpray.object)
     if (towView) scene.add(towView.group, towView.trailGroup)
     scene.add(effects.group, spentCasings.group, damageSmoke.group)
@@ -445,20 +456,35 @@ async function launch() {
     return count >= 2
   }
 
-  function applyForestThreatHit(id: number, damage: number, x: number, y: number, z: number) {
-    if (!forestThreats || !forestThreatView || forestSummaryShown) return
-    const event = forestThreats.hit(id, damage)
-    if (!event) return
+  function announceAirSupportReady(pointsBefore: number) {
+    if (!forestThreats || forestSummaryShown || a10Strike?.plan) return
+    if (pointsBefore < forestAirSupportCost && forestThreats.points >= forestAirSupportCost) {
+      notify('Poin cukup · Bantuan Udara siap dipanggil!', 3200)
+    }
+  }
+
+  function reportForestThreatEvent(event: ForestThreatEvent, x = event.x, y = event.y, z = event.z) {
+    if (!forestThreatView) return
     const killed = event.type === 'killed'
+    const pointsBefore = forestThreats ? forestThreats.points - (event.points ?? 0) : 0
     forestThreatView.impact(x, y, z, killed)
     const size = event.kind ? Math.min(1, forestThreatSpecs[event.kind].height / 5.6) : 0.3
     if (killed) {
       forestKills++
       sound.beast('dead', threatPan(x, z), size)
       if (event.kind === 'giant') notify('Raksasa rimba berhasil dihentikan', 2400)
+      announceAirSupportReady(pointsBefore)
     } else {
       sound.beast('hit', threatPan(x, z), size)
     }
+  }
+
+  function applyForestThreatHit(id: number, damage: number, x: number, y: number, z: number) {
+    if (!forestThreats || !forestThreatView || forestSummaryShown) return null
+    const event = forestThreats.hit(id, damage)
+    if (!event) return null
+    reportForestThreatEvent(event, x, y, z)
+    return event
   }
 
   function launchForestTow(
@@ -576,6 +602,39 @@ async function launch() {
   let forestKills = 0
   let forestSummaryShown = false
   let forestCriticalNotified = false
+  function strikeTargets() {
+    return (forestThreats?.list ?? []).map((threat) => ({
+      id: threat.id,
+      kind: threat.kind,
+      x: threat.x,
+      y: threat.y,
+      z: threat.z,
+      radius: forestThreatSpecs[threat.kind].radius,
+      height: forestThreatSpecs[threat.kind].height,
+    }))
+  }
+  function callForestAirSupport() {
+    if (!landVehicle || !forestThreats || !a10Strike || forestSummaryShown) return
+    if (a10Strike.plan) {
+      notify('Bantuan udara sedang beroperasi', 2400)
+      return
+    }
+    if (forestTime >= forestMissionSeconds - a10StrikeLeadSeconds * 2) {
+      notify('A-10 otomatis segera tiba · poin tidak dipakai', 3000)
+      return
+    }
+    if (!forestThreats.spendPoints(forestAirSupportCost)) {
+      notify(
+        `Poin belum cukup · ${forestThreats.points}/${forestAirSupportCost} poin · hentikan ancaman`,
+        3000,
+      )
+      return
+    }
+    a10Strike.start(strikeTargets(), landVehicle.position, landVehicle.heading)
+    notify('A-10 Warthog dipanggil! Mengebom ancaman tersisa', 4200)
+    sound.a10('arrive', 0)
+    canvas.focus({ preventScroll: true })
+  }
   function resetGuns() {
     // Tracers and casings live in world space. Keep them in flight while the
     // player swaps craft or changes model; only the weapon cadence is reset.
@@ -901,6 +960,8 @@ async function launch() {
     })
     forestThreats.reset(difficultySettings[controls.difficulty].predatorDamage)
     forestThreatView.clear()
+    a10Strike?.reset()
+    a10View?.clear()
     forestTime = 0
     forestKills = 0
     fuel = 1
@@ -933,6 +994,9 @@ async function launch() {
       threatPoints: [],
       threats: 0,
       kills: 0,
+      points: 0,
+      airSupportCost: forestAirSupportCost,
+      airSupportActive: false,
       ammo: forestGun
         ? { rounds: forestGun.rounds, magazine: forestGun.magazine, reloading: forestGun.reloadRemaining }
         : undefined,
@@ -1125,6 +1189,9 @@ async function launch() {
           threatPoints: forestThreats?.list ?? [],
           threats: forestThreats?.count ?? 0,
           kills: forestKills,
+          points: forestThreats?.points ?? 0,
+          airSupportCost: forestAirSupportCost,
+          airSupportActive: Boolean(a10Strike?.plan),
           ammo: forestGun
             ? { rounds: forestGun.rounds, magazine: forestGun.magazine, reloading: forestGun.reloadRemaining }
             : undefined,
@@ -1177,7 +1244,35 @@ async function launch() {
           }
           if (forestThreats && forestThreatView && !forestSummaryShown) {
             forestTime += dt
-            const events = forestThreats.update(dt, landVehicle.position)
+            if (
+              a10Strike &&
+              !a10Strike.plan &&
+              forestTime >= forestMissionSeconds - a10StrikeLeadSeconds
+            ) {
+              a10Strike.start(strikeTargets(), landVehicle.position, landVehicle.heading)
+              notify('Bantuan datang! A-10 Warthog mengebom dan menembaki ancaman tersisa', 4200)
+              sound.a10('arrive', 0)
+            }
+            if (a10Strike?.plan) {
+              a10Strike.syncTargets(strikeTargets())
+              for (const event of a10Strike.update(dt)) {
+                if (event.type !== 'strike') continue
+                const pan = threatPan(event.x, event.z)
+                if (event.method === 'bomb') sound.explosion(pan, event.threat ? 1 : 0.7)
+                else sound.a10('cannon', pan)
+                if (event.threat && event.id > 0) {
+                  applyForestThreatHit(
+                    event.id,
+                    1e9,
+                    event.x,
+                    event.y + event.height * 0.5,
+                    event.z,
+                  )
+                }
+              }
+            }
+            // No fresh waves arrive while the Warthog clears the forest.
+            const events = forestThreats.update(dt, landVehicle.position, !a10Strike?.plan)
             for (const event of events) {
               if (event.type === 'wave') {
                 notify(`Gelombang ${event.wave} · ${event.count} ancaman hutan mendekat`, 2600)
@@ -1234,7 +1329,11 @@ async function launch() {
               if (!event) continue
               const killed = event.type === 'killed'
               forestThreatView?.impact(event.x, event.y, event.z, killed)
-              if (killed) forestKills++
+              if (killed) {
+                const pointsBefore = forestThreats.points - (event.points ?? 0)
+                forestKills++
+                announceAirSupportReady(pointsBefore)
+              }
               sound.beast(killed ? 'dead' : 'hit', threatPan(event.x, event.z), Math.min(1, forestThreatSpecs[threat.kind].height / 5.6))
               const nx = distance > 0.001 ? dx / distance : 0
               const nz = distance > 0.001 ? dz / distance : 1
@@ -1415,13 +1514,30 @@ async function launch() {
               targets,
               (x, z) => forestGround.height(x, z),
               (impact) => {
-                const point = new Vector3(impact.x, impact.y, impact.z)
-                effects.flashAt(point, new Vector3(0, 1, 0), impact.hit ? 3.2 : 2.6)
-                towView?.impact(impact.x, impact.y, impact.z)
-                sound.fire(1, 1, 0.4)
-                if (impact.hit && impact.targetId > 0) {
+                const pan = threatPan(impact.x, impact.z)
+                const blastRadius = towSpec?.blastRadius ?? forestTowBlastRadius
+                // The warhead hits the forest, not just its lock: nearby crowns
+                // jolt and shed leaves, the ground is scuffed and scorched, and
+                // every threat caught in the blast takes distance-scaled damage.
+                const canopies = forest?.shockwave(impact.x, impact.z, blastRadius) ?? []
+                // The warhead may burst on a creature's body above the terrain;
+                // ground decals and debris still belong on the forest floor.
+                const groundY = forestGround.height(impact.x, impact.z)
+                towView?.impact(impact.x, impact.y, impact.z, canopies, groundY)
+                sound.explosion(pan, 1)
+                if (!forestThreats || !forestThreatView || forestSummaryShown) return
+                const directHit = impact.hit && impact.targetId > 0
+                if (directHit) {
                   applyForestThreatHit(impact.targetId, impact.damage, impact.x, impact.y, impact.z)
                 }
+                const splash = forestThreats.blast(
+                  impact.x,
+                  impact.z,
+                  blastRadius,
+                  impact.damage,
+                  directHit ? impact.targetId : 0,
+                )
+                for (const event of splash) reportForestThreatEvent(event)
               },
             )
           }
@@ -1440,18 +1556,7 @@ async function launch() {
                 if (!forestThreats || !forestThreatView || forestSummaryShown) return
                 const event = forestThreats.hit(target.id, damage)
                 if (!event) return
-                const killed = event.type === 'killed'
-                forestThreatView.impact(x, y, z, killed)
-                const size = event.kind
-                  ? Math.min(1, forestThreatSpecs[event.kind].height / 5.6)
-                  : 0.3
-                if (killed) {
-                  forestKills++
-                  sound.beast('dead', threatPan(x, z), size)
-                  if (event.kind === 'giant') notify('Raksasa rimba berhasil dihentikan', 2400)
-                } else {
-                  sound.beast('hit', threatPan(x, z), size)
-                }
+                reportForestThreatEvent(event, x, y, z)
               },
             },
           )
@@ -1459,6 +1564,9 @@ async function launch() {
         forest?.update(time, dt, landVehicle.position)
         if (forestThreats && forestThreatView) {
           forestThreatView.update(forestThreats.list, time, dt, !ambient)
+        }
+        if (a10Strike && a10View) {
+          a10View.update(a10Strike.plan, a10Strike.elapsed, dt)
         }
         if (ambient && !forest) {
           requestAnimationFrame(tick)

@@ -265,6 +265,8 @@ export interface TowSpec {
   range: number
   /** Warhead damage against forest threats. */
   damage: number
+  /** Blast radius in m; nearby threats and the forest around the impact feel the explosion. */
+  blastRadius: number
   /** Visual body length in m. */
   width: number
   /** Muzzle-flash visual radius in m. */
@@ -288,6 +290,7 @@ const towLauncher: TowSpec = {
   speed: 300,
   range: 900,
   damage: 250,
+  blastRadius: 9.5,
   width: 0.18,
   flash: 2.2,
 }

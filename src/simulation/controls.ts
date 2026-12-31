@@ -561,6 +561,8 @@ export class Controls {
       showSettings(panel.hidden)
       if (panel.hidden) canvas.focus({ preventScroll: true })
     })
+    // The forest "Bantuan" entry inside the drawer closes it before opening the help panel.
+    window.addEventListener('storm-settings-close', () => showSettings(false))
     const dismiss = (event: Event) => {
       if (!panel.hidden && !settings.contains(event.target as Node)) showSettings(false)
     }

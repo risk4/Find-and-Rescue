@@ -306,6 +306,51 @@ class Mixer {
     }
   }
 
+  // Heavy ground explosions: A-10 bombs, cannon impacts and decorative bursts.
+  explosion(pan = 0, size = 0.7) {
+    const when = this.context.currentTime
+    const panner = this.context.createStereoPanner()
+    panner.pan.setValueAtTime(clamp(pan, -1, 1), when)
+    panner.connect(this.master)
+    const bulk = clamp(size, 0, 1)
+    let remaining = 3
+    const release = () => {
+      remaining--
+      if (remaining === 0) panner.disconnect()
+    }
+    this.hit(when, 0.5 + 0.34 * bulk, 78 - 20 * bulk, 0.62 + 0.5 * bulk, false, panner, release)
+    this.hit(when + 0.02, 0.3 + 0.22 * bulk, 230, 0.32 + 0.18 * bulk, false, panner, release)
+    this.hit(when + 0.045, 0.16 + 0.1 * bulk, 1650, 0.15, true, panner, release)
+  }
+
+  // A-10 Warthog cues: the twin-engine pass overhead and the GAU-8 cannon burst.
+  a10(kind: 'arrive' | 'cannon', pan = 0) {
+    const when = this.context.currentTime
+    const panner = this.context.createStereoPanner()
+    panner.pan.setValueAtTime(clamp(pan, -1, 1), when)
+    panner.connect(this.master)
+    if (kind === 'arrive') {
+      let remaining = 3
+      const release = () => {
+        remaining--
+        if (remaining === 0) panner.disconnect()
+      }
+      this.hit(when, 0.62, 420, 2.4, false, panner, release)
+      this.hit(when + 0.35, 0.36, 1350, 1.7, true, panner, release)
+      this.hit(when + 0.7, 0.24, 150, 2.6, false, panner, release)
+      return
+    }
+    const rounds = 5
+    let remaining = rounds
+    const release = () => {
+      remaining--
+      if (remaining === 0) panner.disconnect()
+    }
+    for (let i = 0; i < rounds; i++) {
+      this.hit(when + i * 0.042, 0.36, 150 - i * 9, 0.11, false, panner, release)
+    }
+  }
+
   // Brief sharp skip sound, reserved for the rare shallow water ricochet.
   ricochet(pan = 0, speed = 700) {
     const when = this.context.currentTime
@@ -566,6 +611,14 @@ export class StormAudio {
   beast(kind: 'hit' | 'attack' | 'dead', pan = 0, size = 0.3) {
     if (!this.started || this.paused || this.muted) return
     this.mix?.beast(kind, pan, size)
+  }
+  explosion(pan = 0, size = 0.7) {
+    if (!this.started || this.paused || this.muted) return
+    this.mix?.explosion(pan, size)
+  }
+  a10(kind: 'arrive' | 'cannon', pan = 0) {
+    if (!this.started || this.paused || this.muted) return
+    this.mix?.a10(kind, pan)
   }
   update(
     t: number,

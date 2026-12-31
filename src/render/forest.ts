@@ -871,12 +871,40 @@ export function makeForest(seed = 1, compact = false, renderer?: WebGLRenderer) 
     }
   }
 
-  type Bucket = { matrices: Matrix4[]; bark: Color[]; leaves: Color[]; detail: Detail; shadow: boolean; preset: string; variant: number }
+  type Bucket = {
+    matrices: Matrix4[]
+    bark: Color[]
+    leaves: Color[]
+    trees: { x: number; y: number; z: number; radius: number; scale: number }[]
+    detail: Detail
+    shadow: boolean
+    preset: string
+    variant: number
+  }
+  type Swell = {
+    bark: InstancedMesh
+    leaves: InstancedMesh
+    index: number
+    base: Matrix4
+    x: number
+    y: number
+    z: number
+    radius: number
+    canopy: number
+    bush: boolean
+    energy: number
+    dirX: number
+    dirZ: number
+    age: number
+    duration: number
+    amp: number
+  }
   const buckets: Bucket[] = []
+  const swells: Swell[] = []
   const bucketFor = (preset: string, variant: number, detail: Detail, shadow: boolean) => {
     let bucket = buckets.find((b) => b.preset === preset && b.detail === detail && b.variant === variant)
     if (!bucket) {
-      bucket = { matrices: [], bark: [], leaves: [], detail, shadow, preset, variant }
+      bucket = { matrices: [], bark: [], leaves: [], trees: [], detail, shadow, preset, variant }
       buckets.push(bucket)
     }
     return bucket
@@ -919,6 +947,7 @@ export function makeForest(seed = 1, compact = false, renderer?: WebGLRenderer) 
     bucket.matrices.push(dummy.matrix.clone())
     bucket.bark.push(new Color(tree.bark, tree.bark * 0.98, tree.bark * 0.94))
     bucket.leaves.push(new Color(tree.leaf[0], tree.leaf[1], tree.leaf[2]))
+    bucket.trees.push({ x: tree.x, y: tree.y, z: tree.z, radius: tree.radius, scale: tree.scale })
   }
 
   // Bushes from the same generator fill the trail edges.
@@ -931,6 +960,13 @@ export function makeForest(seed = 1, compact = false, renderer?: WebGLRenderer) 
     bushBucket.matrices.push(dummy.matrix.clone())
     bushBucket.bark.push(new Color(0.85, 0.85, 0.8))
     bushBucket.leaves.push(new Color(bush.leaf[0], bush.leaf[1], bush.leaf[2]))
+    bushBucket.trees.push({
+      x: bush.x,
+      y: bush.y,
+      z: bush.z,
+      radius: Math.max(0.45, bush.scale * 0.7),
+      scale: bush.scale,
+    })
   }
 
   // Loading an ez-tree preset generates immediately, so reuse one options
@@ -1000,6 +1036,32 @@ export function makeForest(seed = 1, compact = false, renderer?: WebGLRenderer) 
       mesh.castShadow = bucket.shadow
       mesh.receiveShadow = true
       group.add(mesh)
+    }
+    // Only nearby trees and bushes can be seen reacting to a blast; far hillside
+    // instances stay untouched so a strike never rewrites thousands of matrices.
+    const bush = bucket === bushBucket
+    if (bucket.detail === 'near' || bush) {
+      for (let i = 0; i < bucket.trees.length; i++) {
+        const tree = bucket.trees[i]
+        swells.push({
+          bark,
+          leaves,
+          index: i,
+          base: bucket.matrices[i].clone(),
+          x: tree.x,
+          y: tree.y,
+          z: tree.z,
+          radius: tree.radius,
+          canopy: Math.min(15, 6 + tree.scale * 26),
+          bush,
+          energy: 0,
+          dirX: 0,
+          dirZ: 1,
+          age: 0,
+          duration: bush ? 0.85 : 1.3,
+          amp: bush ? 0.42 : 0.16,
+        })
+      }
     }
   }
 
@@ -1283,6 +1345,75 @@ export function makeForest(seed = 1, compact = false, renderer?: WebGLRenderer) 
   snow.visible = false
   group.add(snow)
 
+  // Blast shockwave: trunks and bushes near a TOW impact jolt away from the
+  // explosion and spring back. Returns nearby canopy points for leaf debris.
+  const swayAxis = new Vector3()
+  const swayRotation = new Matrix4()
+  const swayMatrix = new Matrix4()
+  const swayPivot = new Matrix4()
+  const shockwave = (x: number, z: number, radius: number) => {
+    const reach = Math.max(0, radius) + 2.5
+    const canopies: { x: number; y: number; z: number; strength: number; distance: number }[] = []
+    for (const tree of swells) {
+      const dx = tree.x - x
+      const dz = tree.z - z
+      const distance = Math.hypot(dx, dz)
+      const edge = Math.max(0, distance - tree.radius)
+      if (edge >= reach) continue
+      const strength = 0.25 + 0.75 * (1 - edge / reach)
+      if (strength > tree.energy) {
+        tree.energy = strength
+        tree.age = 0
+        if (distance > 1e-4) {
+          tree.dirX = dx / distance
+          tree.dirZ = dz / distance
+        } else {
+          tree.dirX = 1
+          tree.dirZ = 0
+        }
+      }
+      if (!tree.bush && strength > 0.2) {
+        canopies.push({ x: tree.x, y: tree.y + tree.canopy, z: tree.z, strength, distance: edge })
+      }
+    }
+    canopies.sort((a, b) => a.distance - b.distance)
+    return canopies.slice(0, 8).map(({ x: cx, y: cy, z: cz, strength }) => ({
+      x: cx,
+      y: cy,
+      z: cz,
+      strength,
+    }))
+  }
+  const animateSwells = (dt: number) => {
+    if (!(dt > 0)) return
+    for (const tree of swells) {
+      if (tree.energy <= 0) continue
+      tree.age += dt
+      if (tree.age >= tree.duration) {
+        tree.energy = 0
+        tree.bark.setMatrixAt(tree.index, tree.base)
+        tree.leaves.setMatrixAt(tree.index, tree.base)
+        tree.bark.instanceMatrix.needsUpdate = true
+        tree.leaves.instanceMatrix.needsUpdate = true
+        continue
+      }
+      const t = tree.age
+      const decay = Math.exp(-(tree.bush ? 4.2 : 3.2) * t) * Math.sin(t * (tree.bush ? 16 : 10.5))
+      const angle = tree.amp * tree.energy * decay
+      swayAxis.set(tree.dirZ, 0, -tree.dirX)
+      swayRotation.makeRotationAxis(swayAxis, angle)
+      swayMatrix.makeTranslation(tree.x, tree.y, tree.z)
+      swayMatrix.multiply(swayRotation)
+      swayPivot.makeTranslation(-tree.x, -tree.y, -tree.z)
+      swayMatrix.multiply(swayPivot)
+      swayMatrix.multiply(tree.base)
+      tree.bark.setMatrixAt(tree.index, swayMatrix)
+      tree.leaves.setMatrixAt(tree.index, swayMatrix)
+      tree.bark.instanceMatrix.needsUpdate = true
+      tree.leaves.instanceMatrix.needsUpdate = true
+    }
+  }
+
   const applyWeather = (params: ForestWeatherParams) => {
     weather = params
     skyUniforms.uZenith.value.setHex(params.skyTop)
@@ -1303,7 +1434,8 @@ export function makeForest(seed = 1, compact = false, renderer?: WebGLRenderer) 
   }
   applyWeather(weather)
 
-  const update = (time: number, _dt: number, focus: Vector3) => {
+  const update = (time: number, dt: number, focus: Vector3) => {
+    animateSwells(dt)
     skyDome.position.set(focus.x, 0, focus.z)
     streamUniforms.uTime.value = time
     const sx = Math.round(focus.x / 4) * 4
@@ -1350,5 +1482,5 @@ export function makeForest(seed = 1, compact = false, renderer?: WebGLRenderer) 
     }
   }
 
-  return { group, fog, background: horizon, environment, sunDir, update, setWeather: applyWeather, obstacles, layout }
+  return { group, fog, background: horizon, environment, sunDir, update, shockwave, setWeather: applyWeather, obstacles, layout }
 }

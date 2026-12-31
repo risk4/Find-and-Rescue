@@ -12,6 +12,7 @@ import {
   MeshBasicMaterial,
   NormalBlending,
   Object3D,
+  PlaneGeometry,
   PointLight,
   RingGeometry,
   SRGBColorSpace,
@@ -57,8 +58,21 @@ const MAX_BLAST_FIRE = 28
 const MAX_BLAST_SMOKE = 24
 const MAX_BLAST_SPARKS = 24
 const MAX_BLAST_RINGS = 3
+const MAX_BLAST_DUST = 40
+const MAX_BLAST_DEBRIS = 64
+const MAX_BLAST_DUST_RINGS = 3
+const MAX_SCORCH_MARKS = 6
+const SCORCH_LIFE = 28
 /** Spacing of lingering exhaust smoke puffs left along the flight path. */
 const FLIGHT_SMOKE_SPACING = 7
+
+/** A tree crown near the blast that should shed leaves when the shockwave hits. */
+export interface BlastCanopy {
+  x: number
+  y: number
+  z: number
+  strength?: number
+}
 
 /** Soft round particle texture: hides the quad edge so puffs never look boxy. */
 function makePuffTexture() {
@@ -99,6 +113,54 @@ function makeTrailTexture() {
   const texture = new CanvasTexture(canvas)
   texture.colorSpace = SRGBColorSpace
   return texture
+}
+
+/** Scorched-earth decal left on the ground around the crater. */
+function makeScorchTexture() {
+  if (typeof document === 'undefined') return null
+  const size = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  const c = size / 2
+  const gradient = ctx.createRadialGradient(c, c, 2, c, c, c)
+  gradient.addColorStop(0, 'rgba(12,9,7,0.92)')
+  gradient.addColorStop(0.34, 'rgba(22,16,11,0.8)')
+  gradient.addColorStop(0.62, 'rgba(36,26,17,0.5)')
+  gradient.addColorStop(0.84, 'rgba(50,36,23,0.16)')
+  gradient.addColorStop(1, 'rgba(50,36,23,0)')
+  ctx.fillStyle = gradient
+  ctx.fillRect(0, 0, size, size)
+  // Soot streaks and fused gravel radiating out from the crater.
+  let seed = 0x51f0c0de
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+  for (let i = 0; i < 30; i++) {
+    const angle = rand() * Math.PI * 2
+    const inner = c * (0.16 + rand() * 0.2)
+    const outer = c * (0.46 + rand() * 0.44)
+    ctx.strokeStyle = `rgba(14,10,7,${0.18 + rand() * 0.24})`
+    ctx.lineWidth = 1 + rand() * 3
+    ctx.beginPath()
+    ctx.moveTo(c + Math.cos(angle) * inner, c + Math.sin(angle) * inner)
+    ctx.lineTo(c + Math.cos(angle) * outer, c + Math.sin(angle) * outer)
+    ctx.stroke()
+  }
+  const texture = new CanvasTexture(canvas)
+  texture.colorSpace = SRGBColorSpace
+  return texture
+}
+
+interface ScorchMark {
+  mesh: Mesh
+  material: MeshBasicMaterial
+  age: number
+  life: number
+  opacity: number
+  active: boolean
 }
 
 interface TrailSegment {
@@ -175,7 +237,12 @@ export class TowMissileView {
   private readonly blastFirePuffs: Puff[]
   private readonly blastSmokePuffs: Puff[]
   private readonly blastSparkPuffs: Puff[]
+  private readonly blastDustPuffs: Puff[]
+  private readonly blastDebrisPuffs: Puff[]
   private readonly blastRings: BlastRing[]
+  private readonly blastDustRings: BlastRing[]
+  private readonly scorchMarks: ScorchMark[] = []
+  private readonly scorchTexture = makeScorchTexture()
   private readonly blastLight = new PointLight(0xffb15c, 0, 46, 1.7)
   private blastLightTime = 0
   private blastLightLife = 0.24
@@ -236,6 +303,8 @@ export class TowMissileView {
     this.blastFirePuffs = this.makePuffPool(MAX_BLAST_FIRE, true, 'tow-blast-fire')
     this.blastSmokePuffs = this.makePuffPool(MAX_BLAST_SMOKE, false, 'tow-blast-smoke')
     this.blastSparkPuffs = this.makePuffPool(MAX_BLAST_SPARKS, true, 'tow-blast-spark')
+    this.blastDustPuffs = this.makePuffPool(MAX_BLAST_DUST, false, 'tow-blast-dust')
+    this.blastDebrisPuffs = this.makePuffPool(MAX_BLAST_DEBRIS, false, 'tow-blast-debris')
     this.blastRings = []
     const ringGeometry = new RingGeometry(0.72, 1, 36)
     ringGeometry.rotateX(-Math.PI / 2)
@@ -258,6 +327,50 @@ export class TowMissileView {
       mesh.renderOrder = 4
       this.trailGroup.add(mesh)
       this.blastRings.push({ mesh, material, age: 0, life: 0.55, from: 1, to: 10, opacity: 0.85, active: false })
+    }
+    // A wider, earthy dust front rolls across the grass and road after the
+    // fire ring, carrying the blast out to the surrounding trees.
+    this.blastDustRings = []
+    const dustRingGeometry = new RingGeometry(0.8, 1, 48)
+    dustRingGeometry.rotateX(-Math.PI / 2)
+    for (let i = 0; i < MAX_BLAST_DUST_RINGS; i++) {
+      const material = new MeshBasicMaterial({
+        color: 0xa8967f,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        fog: false,
+        side: DoubleSide,
+      })
+      const mesh = new Mesh(dustRingGeometry, material)
+      mesh.name = 'tow-blast-dust-ring'
+      mesh.visible = false
+      mesh.frustumCulled = false
+      mesh.renderOrder = 3
+      this.trailGroup.add(mesh)
+      this.blastDustRings.push({ mesh, material, age: 0, life: 1.25, from: 2, to: 16, opacity: 0.5, active: false })
+    }
+    // Lingering scorch patches stay on the ground around each impact.
+    if (this.scorchTexture) {
+      const scorchGeometry = new PlaneGeometry(1, 1)
+      scorchGeometry.rotateX(-Math.PI / 2)
+      for (let i = 0; i < MAX_SCORCH_MARKS; i++) {
+        const material = new MeshBasicMaterial({
+          map: this.scorchTexture,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        })
+        const mesh = new Mesh(scorchGeometry, material)
+        mesh.name = 'tow-scorch'
+        mesh.visible = false
+        mesh.renderOrder = 2
+        this.trailGroup.add(mesh)
+        this.scorchMarks.push({ mesh, material, age: 0, life: SCORCH_LIFE, opacity: 0, active: false })
+      }
     }
     this.blastLight.name = 'tow-blast-light'
     this.trailGroup.add(this.blastLight)
@@ -488,10 +601,16 @@ export class TowMissileView {
 
   /**
    * Detonates the warhead: an expanding fireball, dark smoke column, sparks,
-   * a shockwave ring and a brief point-light flash. Pools keep it allocation-free.
+   * shockwave and light flash, plus the effects on the surroundings — a ground
+   * dust front, earth and leaf debris, and a lingering scorch mark. Nearby tree
+   * crowns passed in `canopies` shed the leaves that are thrown outward. Pools
+   * keep it allocation-free. `groundY` is the terrain height under the impact
+   * when the warhead burst above it (e.g. on a creature's body), so the dust
+   * front, thrown earth and scorch decal stay on the ground instead of floating.
    */
-  impact(x: number, y: number, z: number) {
+  impact(x: number, y: number, z: number, canopies?: readonly BlastCanopy[], groundY = y) {
     const tau = Math.PI * 2
+    const floor = groundY
     // Central white-hot flash and bright rolling fireball.
     for (let i = 0; i < 4; i++) {
       const angle = this.rand() * tau
@@ -601,6 +720,135 @@ export class TowMissileView {
     this.blastLightLife = 0.24
     this.blastLightTime = this.blastLightLife
     this.blastLight.intensity = 900
+
+    // Low dust driven radially along the ground, so the blast visibly sweeps
+    // across the road, grass and undergrowth around the target.
+    for (let i = 0; i < 24; i++) {
+      const angle = (i / 24) * tau + (this.rand() - 0.5) * 0.3
+      const speed = 6 + this.rand() * 7
+      const shade = i % 3 === 0 ? 0x9c8c75 : i % 3 === 1 ? 0x7e705d : 0x6a5d4d
+      this.spawnPuff(
+        this.blastDustPuffs,
+        x + Math.cos(angle) * (0.8 + this.rand() * 1.1),
+        floor + 0.25 + this.rand() * 0.35,
+        z + Math.sin(angle) * (0.8 + this.rand() * 1.1),
+        Math.cos(angle) * speed,
+        0.3 + this.rand() * 0.7,
+        Math.sin(angle) * speed,
+        1.1 + this.rand() * 1.1,
+        1.2 + this.rand() * 0.9,
+        2.3 + this.rand() * 1.3,
+        shade,
+        0.32 + this.rand() * 0.16,
+        1.75,
+        0.16,
+      )
+    }
+    // A softer dust cloud boiling up at the crater itself.
+    for (let i = 0; i < 8; i++) {
+      const angle = this.rand() * tau
+      const speed = 0.8 + this.rand() * 2.2
+      this.spawnPuff(
+        this.blastDustPuffs,
+        x + (this.rand() - 0.5) * 1.6,
+        floor + 0.3 + this.rand() * 0.5,
+        z + (this.rand() - 0.5) * 1.6,
+        Math.cos(angle) * speed,
+        1 + this.rand() * 1.6,
+        Math.sin(angle) * speed,
+        1.5 + this.rand() * 1.1,
+        1.5 + this.rand() * 1,
+        2.2 + this.rand() * 1.2,
+        i % 2 === 0 ? 0x8b7c68 : 0x6d604f,
+        0.3 + this.rand() * 0.14,
+        1.4,
+        0.3,
+      )
+    }
+
+    // Debris: leaves ripped from nearby crowns (or kicked up around the blast
+    // when no canopy is close) and clods of earth thrown out of the crater.
+    const crowns: readonly BlastCanopy[] = canopies?.length ? canopies : [{ x, y: y + 2.5, z, strength: 0.6 }]
+    const leafColors = [0x4f6b2f, 0x6f8a3d, 0x89994a, 0x9a7a3a, 0x5c7a35]
+    for (let i = 0; i < 44; i++) {
+      const crown = crowns[i % crowns.length]
+      const strength = crown.strength ?? 0.7
+      const angle = this.rand() * tau
+      const speed = (2.2 + this.rand() * 5.2) * (0.6 + strength * 0.7)
+      this.spawnPuff(
+        this.blastDebrisPuffs,
+        crown.x + (this.rand() - 0.5) * 3.4,
+        crown.y + (this.rand() - 0.5) * 2.8,
+        crown.z + (this.rand() - 0.5) * 3.4,
+        Math.cos(angle) * speed,
+        1 + this.rand() * 3.2,
+        Math.sin(angle) * speed,
+        1.6 + this.rand() * 1.1,
+        0.16 + this.rand() * 0.16,
+        0.5,
+        leafColors[i % leafColors.length],
+        0.85,
+        1.35,
+        -3.8 - this.rand() * 2.2,
+      )
+    }
+    for (let i = 0; i < 14; i++) {
+      const angle = this.rand() * tau
+      const speed = 5 + this.rand() * 10
+      this.spawnPuff(
+        this.blastDebrisPuffs,
+        x + Math.cos(angle) * 0.4,
+        floor + 0.2 + this.rand() * 0.4,
+        z + Math.sin(angle) * 0.4,
+        Math.cos(angle) * speed,
+        3 + this.rand() * 8,
+        Math.sin(angle) * speed,
+        0.7 + this.rand() * 0.6,
+        0.28 + this.rand() * 0.26,
+        0.2,
+        i % 2 === 0 ? 0x5a4632 : 0x3f3226,
+        0.95,
+        1.9,
+        -12,
+      )
+    }
+
+    // Dust front rolling outward past the fire ring.
+    const dustRing =
+      this.blastDustRings.find((candidate) => !candidate.active) ??
+      this.blastDustRings.reduce((oldest, candidate) =>
+        candidate.age / candidate.life > oldest.age / oldest.life ? candidate : oldest,
+      )
+    dustRing.age = 0
+    dustRing.life = 1.25
+    dustRing.from = 1.8
+    dustRing.to = 14 + this.rand() * 4
+    dustRing.opacity = 0.48
+    dustRing.active = true
+    dustRing.mesh.position.set(x, floor + 0.09, z)
+    dustRing.mesh.scale.setScalar(dustRing.from)
+    dustRing.material.opacity = dustRing.opacity
+    dustRing.mesh.visible = true
+
+    // Lingering scorch mark on the ground; the oldest is recycled once the
+    // pool is full so heavy TOW use never grows the scene.
+    if (this.scorchMarks.length) {
+      const mark =
+        this.scorchMarks.find((candidate) => !candidate.active) ??
+        this.scorchMarks.reduce((oldest, candidate) =>
+          candidate.age / candidate.life > oldest.age / oldest.life ? candidate : oldest,
+        )
+      mark.age = 0
+      mark.life = SCORCH_LIFE
+      mark.opacity = 0.82
+      mark.active = true
+      mark.material.opacity = mark.opacity
+      mark.mesh.position.set(x, floor + 0.07, z)
+      mark.mesh.rotation.y = this.rand() * tau
+      const size = 5.5 + this.rand() * 2.5
+      mark.mesh.scale.set(size, 1, size)
+      mark.mesh.visible = true
+    }
   }
 
   /** Drops live markers and trails without waiting for them to expire. */
@@ -616,16 +864,24 @@ export class TowMissileView {
       ...this.blastFirePuffs,
       ...this.blastSmokePuffs,
       ...this.blastSparkPuffs,
+      ...this.blastDustPuffs,
+      ...this.blastDebrisPuffs,
     ]) {
       puff.age = 0
       puff.life = 0
       puff.sprite.visible = false
     }
-    for (const ring of this.blastRings) {
+    for (const ring of [...this.blastRings, ...this.blastDustRings]) {
       ring.active = false
       ring.age = 0
       ring.mesh.visible = false
       ring.material.opacity = 0
+    }
+    for (const mark of this.scorchMarks) {
+      mark.active = false
+      mark.age = 0
+      mark.material.opacity = 0
+      mark.mesh.visible = false
     }
     this.blastLight.intensity = 0
     this.blastLightTime = 0
@@ -669,20 +925,35 @@ export class TowMissileView {
     this.updatePuffs(this.blastFirePuffs, step)
     this.updatePuffs(this.blastSmokePuffs, step)
     this.updatePuffs(this.blastSparkPuffs, step)
-    for (const ring of this.blastRings) {
-      if (!ring.active) continue
+    this.updatePuffs(this.blastDustPuffs, step)
+    this.updatePuffs(this.blastDebrisPuffs, step)
+    const expandRing = (ring: BlastRing) => {
+      if (!ring.active) return
       ring.age += step
       if (ring.age >= ring.life) {
         ring.active = false
         ring.mesh.visible = false
         ring.material.opacity = 0
-        continue
+        return
       }
       const t = ring.age / ring.life
       const ease = 1 - Math.pow(1 - t, 3)
-      const scale = ring.from + (ring.to - ring.from) * ease
-      ring.mesh.scale.setScalar(scale)
+      ring.mesh.scale.setScalar(ring.from + (ring.to - ring.from) * ease)
       ring.material.opacity = ring.opacity * Math.pow(1 - t, 1.7)
+    }
+    for (const ring of this.blastRings) expandRing(ring)
+    for (const ring of this.blastDustRings) expandRing(ring)
+    for (const mark of this.scorchMarks) {
+      if (!mark.active) continue
+      mark.age += step
+      if (mark.age >= mark.life) {
+        mark.active = false
+        mark.mesh.visible = false
+        mark.material.opacity = 0
+        continue
+      }
+      const fade = mark.age > mark.life - 6 ? (mark.life - mark.age) / 6 : 1
+      mark.material.opacity = mark.opacity * fade
     }
     if (this.blastLightTime > 0) {
       this.blastLightTime = Math.max(0, this.blastLightTime - step)

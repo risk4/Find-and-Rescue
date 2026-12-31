@@ -4,11 +4,17 @@ import { existsSync, readFileSync } from 'node:fs'
 import { Chase } from '../src/simulation/camera.ts'
 import {
   ForestThreats,
+  forestAirSupportCost,
+  forestBlastFalloff,
   forestBounds,
   forestMissionSeconds,
   forestThreatCap,
   forestThreatKinds,
+  forestThreatPoints,
   forestThreatSpecs,
+  forestTowBlastCenter,
+  forestTowBlastEdge,
+  forestTowBlastRadius,
   forestWaveInterval,
   maxForestThreats,
   waveComposition,
@@ -374,6 +380,108 @@ test('Forest threat warning ring depletes as the creature loses health', () => {
 
   const view = readFileSync(new URL('../src/render/forest-threats.ts', import.meta.url), 'utf8')
   assert.match(view, /updateAlertBadge\(\s*entry\.alert,\s*threat\.maxHealth > 0 \? threat\.health \/ threat\.maxHealth : 0,/)
+})
+
+test('TOW blast falloff fades with distance and reaches zero at the edge of the radius', () => {
+  assert.equal(forestTowBlastRadius, 9.5)
+  assert.ok(forestTowBlastCenter > forestTowBlastEdge && forestTowBlastEdge > 0)
+  assert.equal(forestBlastFalloff(-2), forestTowBlastCenter, 'inside the body takes full centre damage')
+  assert.equal(forestBlastFalloff(0), forestTowBlastCenter)
+  assert.equal(forestBlastFalloff(forestTowBlastRadius), 0)
+  assert.equal(forestBlastFalloff(forestTowBlastRadius + 4), 0)
+  let previous = forestBlastFalloff(0)
+  for (let distance = 0.5; distance < forestTowBlastRadius; distance += 0.5) {
+    const current = forestBlastFalloff(distance)
+    assert.ok(current < previous && current > 0, `falloff keeps shrinking at ${distance} m`)
+    previous = current
+  }
+  assert.equal(forestBlastFalloff(4, 0), 0, 'a zero radius blast affects nothing')
+})
+
+test('TOW blast reaches every other threat around the impact and spares the fringe', () => {
+  const threats = new ForestThreats(5)
+  // No waves: place a pack at known distances from the impact point (0, -40).
+  const giant = threats.seedAmbient('giant', 0, -40, 0)
+  const bear = threats.seedAmbient('bear', 3, -40, 0)
+  const tiger = threats.seedAmbient('tiger', 6, -40, 0)
+  const wolf = threats.seedAmbient('wolf', 12, -40, 0)
+  const zombie = threats.seedAmbient('zombie', 40, -40, 0)
+
+  // Direct hit on the giant: it keeps its own full-damage result and the blast
+  // is resolved against the rest of the pack around it.
+  const splash = threats.blast(0, -40, forestTowBlastRadius, 250, giant.id)
+  assert.deepEqual(
+    splash.map((event) => [event.id, event.type, event.kind]),
+    [
+      [bear.id, 'killed', 'bear'],
+      [tiger.id, 'hit', 'tiger'],
+    ],
+  )
+  const tigerDistance = 6 - forestThreatSpecs.tiger.radius
+  const tigerDamage = 250 * forestBlastFalloff(tigerDistance)
+  assert.ok(Math.abs((splash[1].damage ?? 0) - tigerDamage) < 1e-9, 'splash damage scales with distance')
+  assert.equal(threats.kills, 1)
+  assert.equal(threats.list.includes(bear), false, 'the bear at the centre of the pack is destroyed')
+  assert.ok(Math.abs(tiger.health - (forestThreatSpecs.tiger.health - tigerDamage)) < 1e-9)
+  assert.ok(tiger.health > 0, 'the tiger on the fringe is wounded but survives')
+  assert.equal(giant.health, forestThreatSpecs.giant.health, 'the directly hit target is not counted twice')
+  assert.equal(wolf.health, forestThreatSpecs.wolf.health, 'a wolf outside the radius is untouched')
+  assert.equal(zombie.health, forestThreatSpecs.zombie.health, 'distant threats are untouched')
+
+  // A ground strike (no direct hit) still blasts the locked threat if it is
+  // close enough, alongside the rest of the pack.
+  const groundBlast = threats.blast(0, -40, forestTowBlastRadius, 250, 0)
+  assert.deepEqual(
+    groundBlast.map((event) => [event.id, event.type]),
+    [
+      [giant.id, 'hit'],
+      [tiger.id, 'killed'],
+    ],
+  )
+  assert.ok(giant.health > 0 && giant.health < forestThreatSpecs.giant.health)
+  assert.equal(threats.kills, 2)
+})
+
+test('Eliminating forest threats awards points that fund the A-10 call-in', () => {
+  assert.equal(forestAirSupportCost, 100)
+  assert.deepEqual(Object.keys(forestThreatPoints).sort(), [...forestThreatKinds].sort())
+  for (const kind of forestThreatKinds) assert.ok(forestThreatPoints[kind] > 0)
+  assert.ok(forestThreatPoints.giant > forestThreatPoints.bear)
+  assert.ok(forestThreatPoints.bear > forestThreatPoints.tiger)
+  assert.ok(forestThreatPoints.tiger > forestThreatPoints.zombie)
+  assert.ok(forestThreatPoints.zombie > forestThreatPoints.wolf)
+
+  const threats = new ForestThreats(0x51f0)
+  const wolf = threats.seedAmbient('wolf', 0, 0, 0)
+  const bear = threats.seedAmbient('bear', 0, 0, 0)
+  const giant = threats.seedAmbient('giant', 0, 0, 0)
+  assert.equal(threats.points, 0)
+  assert.equal(threats.spendPoints(forestAirSupportCost), false, 'cannot call air support with no points')
+  assert.equal(threats.spendPoints(0), false, 'a zero-cost call is rejected')
+
+  const wolfKill = threats.hit(wolf.id, 1e9)
+  assert.equal(wolfKill?.type, 'killed')
+  assert.equal(wolfKill?.points, forestThreatPoints.wolf)
+  assert.equal(threats.points, forestThreatPoints.wolf)
+  assert.equal(threats.spendPoints(forestAirSupportCost), false, 'one wolf is not enough for air support')
+
+  // Blast eliminations award the same per-kind points as direct gunfire.
+  const splash = threats.blast(0, 0, forestTowBlastRadius, 1e9)
+  assert.deepEqual(
+    splash.map((event) => [event.kind, event.type, event.points]),
+    [
+      ['bear', 'killed', forestThreatPoints.bear],
+      ['giant', 'killed', forestThreatPoints.giant],
+    ],
+  )
+  const earned = forestThreatPoints.wolf + forestThreatPoints.bear + forestThreatPoints.giant
+  assert.equal(threats.points, earned)
+  assert.ok(earned >= forestAirSupportCost)
+  assert.equal(threats.spendPoints(forestAirSupportCost), true)
+  assert.equal(threats.points, earned - forestAirSupportCost)
+  assert.equal(threats.spendPoints(forestAirSupportCost), false, 'the next call needs fresh points')
+  threats.reset()
+  assert.equal(threats.points, 0)
 })
 
 test('Zombie uses the rigged walking GLB and its walk clip loops in place', () => {

@@ -100,7 +100,7 @@ test('HUD weapon selector buttons and main loop drive the Bradley loadout', () =
   assert.match(main, /towView\?\.launch\(/)
   assert.match(main, /scene\.add\(towView\.group, towView\.trailGroup\)/)
   assert.match(main, /towView\?\.update\(forestTowMissiles, dt\)/)
-  assert.match(main, /towView\?\.impact\(impact\.x, impact\.y, impact\.z\)/)
+  assert.match(main, /towView\?\.impact\(impact\.x, impact\.y, impact\.z, canopies, groundY\)/)
   assert.match(main, /stepTowMissiles\(/)
   assert.match(main, /landVehicle\.fireTow\(/)
   assert.match(main, /landVehicle\.updateSecondaryWeapons\(dt\)/)

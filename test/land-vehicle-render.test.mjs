@@ -278,3 +278,83 @@ test('TOW impact detonates a pooled fireball, smoke, sparks, shockwave and light
   assert.equal(view.trailGroup.children.filter((node) => node.name === 'tow-blast-ring' && node.visible).length, 0)
   assert.equal(light.intensity, 0)
 })
+
+test('TOW blast sweeps dust, leaf debris and a wide shock front across the surroundings', async () => {
+  const { TowMissileView } = await import('../src/render/tow.ts')
+  const view = new TowMissileView()
+  const visibleNamed = (name) =>
+    view.trailGroup.children.filter((node) => node.isSprite && node.name === name && node.visible)
+  const canopies = [
+    { x: 52, y: 13, z: -34, strength: 0.9 },
+    { x: 40, y: 12, z: -20, strength: 0.4 },
+  ]
+  view.impact(45, 1.2, -25, canopies)
+  const dust = visibleNamed('tow-blast-dust')
+  const debris = visibleNamed('tow-blast-debris')
+  const dustRings = view.trailGroup.children.filter(
+    (node) => node.isMesh && node.name === 'tow-blast-dust-ring' && node.visible,
+  )
+  assert.ok(dust.length >= 28, `ground dust spreads out from the crater (${dust.length})`)
+  assert.ok(debris.length >= 50, `leaves and earth clods are thrown outward (${debris.length})`)
+  assert.equal(dustRings.length, 1, 'a wide dust front rolls out past the fire ring')
+  assert.ok(dustRings[0].scale.x > 1.5)
+  const leavesNearCrowns = debris.filter((sprite) =>
+    canopies.some((canopy) => Math.hypot(sprite.position.x - canopy.x, sprite.position.z - canopy.z) < 4),
+  )
+  assert.ok(leavesNearCrowns.length >= 30, 'leaves are shed from the nearby tree crowns')
+  const startDistance = Math.hypot(dust[0].position.x - 45, dust[0].position.z + 25)
+  const ringStart = dustRings[0].scale.x
+  view.update([], 0.6)
+  assert.ok(
+    Math.hypot(dust[0].position.x - 45, dust[0].position.z + 25) > startDistance,
+    'the dust front travels outward across the ground',
+  )
+  assert.ok(dustRings[0].scale.x > ringStart, 'the dust ring expands outward')
+  view.update([], 0.9)
+  assert.equal(dustRings[0].visible, false, 'the dust ring expires')
+  view.update([], 2.2)
+  assert.equal(visibleNamed('tow-blast-dust').length, 0, 'the dust settles')
+  assert.equal(visibleNamed('tow-blast-debris').length, 0, 'the debris settles')
+
+  // A warhead bursting on a creature above the ground still scours the forest
+  // floor: the dust front and thrown earth follow the terrain height below it.
+  view.clear()
+  view.impact(10, 6, 10, canopies, 2)
+  const groundedRing = view.trailGroup.children.find(
+    (node) => node.name === 'tow-blast-dust-ring' && node.visible,
+  )
+  assert.ok(Math.abs(groundedRing.position.y - 2.09) < 1e-6, `dust ring grounded (${groundedRing.position.y})`)
+  const groundedDust = visibleNamed('tow-blast-dust')
+  assert.ok(groundedDust.length >= 28)
+  assert.ok(
+    groundedDust.every((sprite) => sprite.position.y >= 2 && sprite.position.y < 4),
+    'explosion dust hugs the terrain instead of floating at burst height',
+  )
+  const groundedClods = visibleNamed('tow-blast-debris').filter((sprite) => sprite.position.y < 4)
+  assert.ok(groundedClods.length >= 10, 'earth clods are thrown from the ground under the blast')
+
+  // Scorch decals only build when a DOM is available; their pool stays pooled.
+  const source = readFileSync(new URL('../src/render/tow.ts', import.meta.url), 'utf8')
+  assert.match(source, /makeScorchTexture/)
+  assert.match(source, /mesh\.name = 'tow-scorch'/)
+  assert.match(source, /if \(this\.scorchTexture\)/)
+  assert.match(source, /const MAX_SCORCH_MARKS = 6/)
+})
+
+test('TOW impact wires blast damage and forest shockwaves into the forest mission', () => {
+  const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
+  const forest = readFileSync(new URL('../src/render/forest.ts', import.meta.url), 'utf8')
+  const vehicle = readFileSync(new URL('../src/simulation/land-vehicle.ts', import.meta.url), 'utf8')
+  assert.match(vehicle, /blastRadius: 9\.5/)
+  assert.match(main, /const canopies = forest\?\.shockwave\(impact\.x, impact\.z, blastRadius\) \?\? \[\]/)
+  assert.match(main, /const groundY = forestGround\.height\(impact\.x, impact\.z\)/)
+  assert.match(main, /towView\?\.impact\(impact\.x, impact\.y, impact\.z, canopies, groundY\)/)
+  assert.match(main, /const splash = forestThreats\.blast\(/)
+  assert.match(main, /for \(const event of splash\) reportForestThreatEvent\(event\)/)
+  assert.match(main, /sound\.explosion\(pan, 1\)/)
+  assert.doesNotMatch(main, /effects\.flashAt\(point, new Vector3\(0, 1, 0\), impact\.hit \? 3\.2 : 2\.6\)/)
+  assert.match(forest, /const shockwave = \(x: number, z: number, radius: number\) =>/)
+  assert.match(forest, /animateSwells\(dt\)/)
+  assert.match(forest, /swayRotation\.makeRotationAxis\(swayAxis, angle\)/)
+  assert.match(forest, /update, shockwave, setWeather: applyWeather/)
+})

@@ -88,6 +88,18 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
 
 export const forestThreatKinds = Object.keys(forestThreatSpecs) as ForestThreatKind[]
 
+/** Points earned for eliminating each kind of forest threat. */
+export const forestThreatPoints: Record<ForestThreatKind, number> = {
+  wolf: 10,
+  zombie: 15,
+  tiger: 25,
+  bear: 35,
+  giant: 80,
+}
+
+/** Points required to call in an A-10 air strike from the forest HUD. */
+export const forestAirSupportCost = 100
+
 /** Expensive TOW missiles in automatic mode are reserved for these targets. */
 export const highValueForestThreatKinds = ['giant', 'bear', 'tiger'] as const
 
@@ -127,12 +139,32 @@ export interface ForestThreatEvent {
   damage?: number
   wave?: number
   count?: number
+  /** Points awarded to the player when this event is an elimination. */
+  points?: number
 }
 
 export const forestBounds = { x: 2000, z: 2000 }
 export const forestMissionSeconds = 300
 export const maxForestThreats = 24
 const maxWaveSize = 18
+
+/** Radius in metres over which a TOW warhead's blast reaches beyond its target. */
+export const forestTowBlastRadius = 9.5
+/** Share of warhead damage passed to a threat at the centre of the blast. */
+export const forestTowBlastCenter = 0.64
+/** Share of warhead damage passed at the outer edge of the blast radius. */
+export const forestTowBlastEdge = 0.14
+
+/**
+ * Fraction of TOW warhead damage felt at `distance` metres outside a threat's
+ * body. The quadratic falloff keeps a pack around the target dangerous up close
+ * while the blast thins out at the fringe.
+ */
+export function forestBlastFalloff(distance: number, radius = forestTowBlastRadius) {
+  if (!(radius > 0) || !(distance < radius)) return 0
+  const k = clamp(1 - Math.max(0, distance) / radius, 0, 1)
+  return forestTowBlastEdge + (forestTowBlastCenter - forestTowBlastEdge) * k * k
+}
 
 // Each wave introduces more of the forest roster. Later waves keep growing
 // until maxWaveSize, adding reinforcements from the escalation cycle.
@@ -177,6 +209,8 @@ export function waveComposition(wave: number): ForestThreatKind[] {
 export class ForestThreats {
   readonly list: ForestThreat[] = []
   kills = 0
+  /** Points earned from eliminating threats during the current mission. */
+  points = 0
   wave = 0
   elapsed = 0
   nextWave = 2.5
@@ -222,6 +256,7 @@ export class ForestThreats {
   reset(damageScale = this.damageScale) {
     this.list.length = 0
     this.kills = 0
+    this.points = 0
     this.wave = 0
     this.elapsed = 0
     this.nextWave = 2.5
@@ -250,27 +285,29 @@ export class ForestThreats {
     })
   }
 
-  update(dt: number, player: { x: number; z: number }): ForestThreatEvent[] {
+  update(dt: number, player: { x: number; z: number }, allowWaves = true): ForestThreatEvent[] {
     const events: ForestThreatEvent[] = []
     if (!(dt > 0)) return events
     this.elapsed += dt
-    this.nextWave -= dt
-    if (this.nextWave <= 0) {
-      const cap = forestThreatCap(this.elapsed)
-      if (this.list.length < cap) {
-        this.wave++
-        const spawned = this.spawnWave(player, this.wave, cap)
-        events.push({
-          type: 'wave',
-          wave: this.wave,
-          count: spawned.length,
-          x: player.x,
-          y: 0,
-          z: player.z,
-        })
-        this.nextWave = forestWaveInterval(this.elapsed)
-      } else {
-        this.nextWave = 4
+    if (allowWaves) {
+      this.nextWave -= dt
+      if (this.nextWave <= 0) {
+        const cap = forestThreatCap(this.elapsed)
+        if (this.list.length < cap) {
+          this.wave++
+          const spawned = this.spawnWave(player, this.wave, cap)
+          events.push({
+            type: 'wave',
+            wave: this.wave,
+            count: spawned.length,
+            x: player.x,
+            y: 0,
+            z: player.z,
+          })
+          this.nextWave = forestWaveInterval(this.elapsed)
+        } else {
+          this.nextWave = 4
+        }
       }
     }
 
@@ -354,6 +391,8 @@ export class ForestThreats {
     }
     this.list.splice(index, 1)
     this.kills++
+    const points = forestThreatPoints[threat.kind]
+    this.points += points
     return {
       type: 'killed',
       kind: threat.kind,
@@ -361,7 +400,37 @@ export class ForestThreats {
       x: threat.x,
       y: threat.y + spec.height * 0.55,
       z: threat.z,
+      points,
     }
+  }
+
+  /** Spend earned points on a call-in; returns false when the balance is short. */
+  spendPoints(cost: number): boolean {
+    if (!(cost > 0) || this.points < cost) return false
+    this.points -= cost
+    return true
+  }
+
+  /**
+   * Applies a TOW blast to every other threat inside `radius`, scaling damage
+   * by each creature's distance from the impact. Events are returned nearest
+   * first; `excludeId` skips a target that already took the direct hit.
+   */
+  blast(x: number, z: number, radius: number, damage: number, excludeId = 0): ForestThreatEvent[] {
+    const candidates: { threat: ForestThreat; distance: number }[] = []
+    for (const threat of this.list) {
+      if (threat.id === excludeId) continue
+      const spec = forestThreatSpecs[threat.kind]
+      const distance = Math.max(0, Math.hypot(threat.x - x, threat.z - z) - spec.radius)
+      if (forestBlastFalloff(distance, radius) > 0) candidates.push({ threat, distance })
+    }
+    candidates.sort((a, b) => a.distance - b.distance || a.threat.id - b.threat.id)
+    const events: ForestThreatEvent[] = []
+    for (const { threat, distance } of candidates) {
+      const event = this.hit(threat.id, damage * forestBlastFalloff(distance, radius))
+      if (event) events.push(event)
+    }
+    return events
   }
 
   private spawnWave(player: { x: number; z: number }, wave: number, cap: number) {

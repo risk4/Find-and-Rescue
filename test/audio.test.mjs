@@ -218,3 +218,62 @@ test('Pterosaur and Spinosaurus cues keep independent stereo positions', () => {
     else delete globalThis.AudioContext
   }
 })
+
+test('A-10 pass, cannon bursts and explosions keep panned cues and release panners', () => {
+  const hadWindow = Object.hasOwn(globalThis, 'window')
+  const hadAudioContext = Object.hasOwn(globalThis, 'AudioContext')
+  const originalWindow = globalThis.window
+  const originalAudioContext = globalThis.AudioContext
+  globalThis.window = { AudioContext: FakeContext }
+  globalThis.AudioContext = FakeContext
+
+  try {
+    const audio = new StormAudio()
+    audio.unlock()
+    const context = FakeContext.latest
+    assert.ok(context)
+
+    const beforeExplosion = context.sources.length
+    audio.explosion(-0.35, 1)
+    const explosionPanner = context.panners.at(-1)
+    assert.equal(explosionPanner.pan.value, -0.35)
+    const explosionLayers = context.sources.slice(beforeExplosion)
+    assert.equal(explosionLayers.length, 3)
+    explosionLayers[0].onended()
+    explosionLayers[1].onended()
+    assert.equal(explosionPanner.disconnected, false)
+    explosionLayers[2].onended()
+    assert.equal(explosionPanner.disconnected, true)
+
+    const beforeArrive = context.sources.length
+    audio.a10('arrive', 0.25)
+    const arrivePanner = context.panners.at(-1)
+    assert.equal(arrivePanner.pan.value, 0.25)
+    const arriveLayers = context.sources.slice(beforeArrive)
+    assert.equal(arriveLayers.length, 3)
+    for (const layer of arriveLayers) layer.onended()
+    assert.equal(arrivePanner.disconnected, true)
+
+    const beforeCannon = context.sources.length
+    audio.a10('cannon', -0.5)
+    const cannonPanner = context.panners.at(-1)
+    assert.equal(cannonPanner.pan.value, -0.5)
+    const cannonLayers = context.sources.slice(beforeCannon)
+    assert.equal(cannonLayers.length, 5)
+    for (const layer of cannonLayers.slice(0, -1)) layer.onended()
+    assert.equal(cannonPanner.disconnected, false)
+    cannonLayers.at(-1).onended()
+    assert.equal(cannonPanner.disconnected, true)
+
+    audio.pause(true)
+    const pausedPanners = context.panners.length
+    audio.explosion(0, 1)
+    audio.a10('cannon', 0)
+    assert.equal(context.panners.length, pausedPanners, 'paused audio ignores new cues')
+  } finally {
+    if (hadWindow) globalThis.window = originalWindow
+    else delete globalThis.window
+    if (hadAudioContext) globalThis.AudioContext = originalAudioContext
+    else delete globalThis.AudioContext
+  }
+})

@@ -60,6 +60,8 @@ export interface ForestThreatSpec {
   shellSpeed?: number
   /** Blast radius within which a landed shell damages the player vehicle. */
   blastRadius?: number
+  /** Turret traverse speed in rad/s relative to the hull; zero or absent keeps the turret fixed. */
+  turretTraverse?: number
 }
 
 export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
@@ -190,6 +192,8 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
     ranged: true,
     shellSpeed: 120,
     blastRadius: 3.8,
+    // The turret slews on its ring like the player's Bradley instead of swinging the hull.
+    turretTraverse: 2,
   },
   merkava: {
     id: 'merkava',
@@ -209,6 +213,7 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
     ranged: true,
     shellSpeed: 135,
     blastRadius: 3.4,
+    turretTraverse: 2,
   },
 }
 
@@ -324,6 +329,8 @@ export interface ForestThreat {
   y: number
   z: number
   heading: number
+  /** Turret yaw relative to the hull in rad, positive turns right like `heading`. */
+  turretYaw: number
   speed: number
   vx: number
   vz: number
@@ -505,6 +512,7 @@ export class ForestThreats {
       y: restingHeight(kind, x, z),
       z,
       heading,
+      turretYaw: 0,
       speed: 0,
       vx: 0,
       vz: 0,
@@ -585,12 +593,25 @@ export class ForestThreats {
       const dx = player.x - threat.x
       const dz = player.z - threat.z
       const distance = Math.hypot(dx, dz)
+      const desired = distance > 0.001 ? Math.atan2(dx, -dz) : threat.heading
+      // Armed vehicles keep their hull steady and slew the turret onto the player,
+      // like the player's own turreted vehicles, instead of swinging the whole tank.
+      const turretRate = spec.turretTraverse ?? 0
+      const slewTurret = () => {
+        if (turretRate <= 0) return
+        const targetYaw = wrapAngle(desired - threat.heading)
+        const limit = turretRate * dt
+        threat.turretYaw = wrapAngle(
+          threat.turretYaw + clamp(wrapAngle(targetYaw - threat.turretYaw), -limit, limit),
+        )
+      }
       if (distance <= spec.attackRange) {
         threat.state = 'attack'
         threat.speed = 0
         threat.vx = 0
         threat.vz = 0
-        if (distance > 0.001) threat.heading = Math.atan2(dx, -dz)
+        if (!spec.ranged && distance > 0.001) threat.heading = desired
+        slewTurret()
         if (flying) threat.y = groundHeight(threat.x, threat.z) + spec.hover! * 0.3
         if (threat.cooldown <= 0) {
           threat.cooldown = spec.attackInterval
@@ -618,9 +639,9 @@ export class ForestThreats {
       }
 
       threat.state = 'chase'
-      const desired = Math.atan2(dx, -dz)
       const turn = clamp(wrapAngle(desired - threat.heading), -3.2 * dt, 3.2 * dt)
       threat.heading = wrapAngle(threat.heading + turn)
+      slewTurret()
       const close = distance < spec.attackRange * 1.7 ? 0.4 : 1
       threat.speed = spec.speed * close
       threat.vx = Math.sin(threat.heading) * threat.speed
@@ -756,6 +777,7 @@ export class ForestThreats {
         y: restingHeight(kind, x, z),
         z,
         heading: Math.atan2(player.x - x, -(player.z - z)),
+        turretYaw: 0,
         speed: 0,
         vx: 0,
         vz: 0,

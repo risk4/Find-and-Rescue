@@ -2,11 +2,13 @@ import {
   AnimationMixer,
   Box3,
   BoxGeometry,
+  BufferGeometry,
   CanvasTexture,
   ConeGeometry,
   CylinderGeometry,
   DoubleSide,
   Group,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -20,7 +22,6 @@ import {
   Vector3,
   type AnimationAction,
   type AnimationClip,
-  type BufferGeometry,
   type Material,
 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
@@ -66,6 +67,25 @@ const materials = {
   eye: new MeshStandardMaterial({ color: 0xff5326, emissive: 0x9c2200, emissiveIntensity: 1.4 }),
 }
 
+type TankWheel = {
+  pivot: Object3D
+  axis: 'x' | 'z'
+  sign: number
+  /** Rolling radius in world metres (including the model and jitter scale). */
+  radius: number
+  angle: number
+}
+
+type BuiltModel = {
+  group: Group
+  legs: Object3D[]
+  arms: Object3D[]
+  rate: number
+  amplitude: number
+  turret?: Object3D
+  wheels?: TankWheel[]
+}
+
 type Entry = {
   kind: ForestThreatKind
   group: Group
@@ -82,6 +102,8 @@ type Entry = {
   jitter: number
   model: boolean
   pose: ModelPose | null
+  turret: Object3D | null
+  wheels: TankWheel[]
 }
 
 type AlertBadge = {
@@ -234,6 +256,8 @@ type ThreatModelTemplate = {
   asset: ThreatModelAsset
   moveClip: AnimationClip | null
   attackClip: AnimationClip | null
+  /** Uniform scale applied to the imported model to reach its real-world size. */
+  modelScale: number
 }
 
 const threatModelAssets: Partial<Record<ForestThreatKind, ThreatModelAsset>> = {
@@ -776,30 +800,236 @@ function makeRhamph() {
   return { group, legs: [], arms, rate: 0, amplitude: 0 }
 }
 
-function makeTank(kind: 't90' | 'merkava') {
+function makeTank(kind: 't90' | 'merkava'): BuiltModel {
   const group = new Group()
   const hull = kind === 'merkava' ? materials.tankTan : materials.tankGreen
   const length = kind === 'merkava' ? 6.4 : 6.6
   const width = kind === 'merkava' ? 3.5 : 3.3
   part(group, unitBox, hull, width, 0.85, length, 0, 0.82, 0.1)
   part(group, unitBox, hull, width * 0.86, 0.45, length * 0.86, 0, 1.42, 0.1)
+  const wheels: TankWheel[] = []
   for (const side of [-1, 1]) {
     part(group, unitBox, materials.tankTrack, 0.55, 0.82, length * 1.02, side * (width * 0.5 + 0.06), 0.46, 0.1)
     part(group, unitBox, materials.tankDetail, 0.32, 0.36, length * 0.82, side * (width * 0.42), 1.72, kind === 'merkava' ? 0.4 : 0.1)
+    // Six visible road wheels per side so the fallback tank rolls like the GLB.
+    for (let i = 0; i < 6; i++) {
+      const z = length * 0.36 - (i * length * 0.72) / 5
+      const pivot = new Group()
+      pivot.name = 'threatWheelPivot'
+      pivot.position.set(side * (width * 0.5 + 0.28), 0.46, z)
+      const wheel = new Mesh(unitCylinder, materials.tankTrack)
+      wheel.scale.set(0.42, 0.18, 0.42)
+      wheel.rotation.z = Math.PI / 2
+      wheel.castShadow = true
+      pivot.add(wheel)
+      group.add(pivot)
+      // The fallback is built facing -Z, so forward rolling turns -X on the axle.
+      wheels.push({ pivot, axis: 'x', sign: -1, radius: 0.42, angle: 0 })
+    }
   }
-  // Sloped turret with a long forward gun and roof machine gun.
-  part(group, unitBox, hull, width * 0.64, 0.62, 2.5, 0, 2.02, -0.25)
-  part(group, unitBox, materials.tankDetail, 1.3, 0.26, 1.3, 0, 2.38, -0.5)
-  part(group, unitCylinder, materials.tankDetail, 0.14, 3.6, 0.14, 0, 2.06, -3.1, Math.PI / 2)
-  part(group, unitCylinder, materials.tankDetail, 0.24, 0.7, 0.24, 0, 2.06, -1.5, Math.PI / 2)
+  // Sloped turret with a long forward gun and roof machine gun on its own ring.
+  const turret = new Group()
+  turret.name = 'threatTurretPivot'
+  turret.position.set(0, 2.02, -0.25)
+  part(turret, unitBox, hull, width * 0.64, 0.62, 2.5, 0, 0, 0)
+  part(turret, unitBox, materials.tankDetail, 1.3, 0.26, 1.3, 0, 0.36, -0.25)
+  part(turret, unitCylinder, materials.tankDetail, 0.14, 3.6, 0.14, 0, 0.04, -2.85, Math.PI / 2)
+  part(turret, unitCylinder, materials.tankDetail, 0.24, 0.7, 0.24, 0, 0.04, -1.25, Math.PI / 2)
   if (kind === 'merkava') {
-    part(group, unitCylinder, materials.tankDetail, 0.05, 2.2, 0.05, 0.8, 3.1, 1.4)
-    part(group, unitCylinder, materials.tankDetail, 0.05, 2.0, 0.05, -0.8, 3.0, 1.6)
+    part(turret, unitCylinder, materials.tankDetail, 0.05, 2.2, 0.05, 0.8, 1.08, 1.65)
+    part(turret, unitCylinder, materials.tankDetail, 0.05, 2.0, 0.05, -0.8, 0.98, 1.85)
   }
-  return { group, legs: [], arms: [], rate: 0, amplitude: 0 }
+  group.add(turret)
+  return { group, legs: [], arms: [], rate: 0, amplitude: 0, turret, wheels }
 }
 
-function build(kind: ForestThreatKind) {
+const T90_TURRET_MESHES = ['Mesh_0023', 'Mesh_0000', 'Mesh_0043', 'Mesh_0015', 'Mesh_0030', 'Mesh_0026', 'Mesh_0028']
+// Wheel centres of the T-90 GLB in model-root units: six road wheels per side
+// plus the front idler and rear drive sprocket.
+const T90_WHEEL_CENTERS: Array<{ x: number; y: number; z: number }> = []
+for (const side of [-1, 1]) {
+  for (const z of [50.24, 34.14, 17.94, 1.8, -14.57, -30.98]) {
+    T90_WHEEL_CENTERS.push({ x: side * 28.17, y: 9.25, z })
+  }
+  T90_WHEEL_CENTERS.push({ x: side * 28.4, y: 15.65, z: -44.33 })
+  T90_WHEEL_CENTERS.push({ x: side * 28.58, y: 16.91, z: 66.8 })
+}
+const MERKAVA_WHEELS = ['wheel', 'wheel2', 'wheel15', 'wheel16', 'wheel17', 'wheel18', 'wheel19', 'wheel20']
+
+function findMeshByPrefix(root: Object3D, prefix: string) {
+  let found: Mesh | null = null
+  root.traverse((node) => {
+    if (!found && node instanceof Mesh && node.name.startsWith(prefix)) found = node
+  })
+  return found
+}
+
+function createTankPivot(
+  model: Object3D,
+  center: Vector3,
+  name: 'threatTurretPivot' | 'threatWheelPivot',
+  wheel?: { axis: 'x' | 'z'; sign: number; radius: number },
+) {
+  const pivot = new Group()
+  pivot.name = name
+  pivot.position.copy(center)
+  if (wheel) pivot.userData.threatWheel = wheel
+  model.add(pivot)
+  return pivot
+}
+
+/** Moves a loaded node under a pivot at `center`, preserving its world transform. */
+function attachToTankPivot(
+  node: Object3D,
+  pivot: Object3D,
+  center: Vector3,
+  rootInverse: Matrix4,
+) {
+  const relative = new Matrix4().multiplyMatrices(rootInverse, node.matrixWorld)
+  node.removeFromParent()
+  const local = new Matrix4()
+    .makeTranslation(-center.x, -center.y, -center.z)
+    .multiply(relative)
+  local.decompose(node.position, node.quaternion, node.scale)
+  node.matrixAutoUpdate = true
+  pivot.add(node)
+}
+
+/**
+ * Splits the T-90's single combined road-wheel mesh into individual wheels so
+ * each one can spin on its own axle. The GLB keeps both sides' wheels and
+ * sprockets in one mesh, so triangles are grouped by the nearest wheel hub.
+ */
+function splitT90Wheels(model: Object3D, mesh: Mesh) {
+  model.updateMatrixWorld(true)
+  const rootInverse = model.matrixWorld.clone().invert()
+  const meshMatrix = new Matrix4().multiplyMatrices(rootInverse, mesh.matrixWorld)
+  const geometry = mesh.geometry
+  const position = geometry.getAttribute('position')
+  const index = geometry.getIndex()
+  const world = new Vector3()
+  const positions: Vector3[] = []
+  for (let i = 0; i < position.count; i++) {
+    world.fromBufferAttribute(position, i).applyMatrix4(meshMatrix)
+    positions.push(world.clone())
+  }
+  const buckets: number[][] = T90_WHEEL_CENTERS.map(() => [])
+  const triangles = (index ? index.count : position.count) / 3
+  for (let t = 0; t < triangles; t++) {
+    const a = index ? index.getX(t * 3) : t * 3
+    const b = index ? index.getX(t * 3 + 1) : t * 3 + 1
+    const c = index ? index.getX(t * 3 + 2) : t * 3 + 2
+    const pa = positions[a]
+    const pb = positions[b]
+    const pc = positions[c]
+    const cx = (pa.x + pb.x + pc.x) / 3
+    const cy = (pa.y + pb.y + pc.y) / 3
+    const cz = (pa.z + pb.z + pc.z) / 3
+    let nearest = 0
+    let nearestDistance = Infinity
+    for (let i = 0; i < T90_WHEEL_CENTERS.length; i++) {
+      const hub = T90_WHEEL_CENTERS[i]
+      const dx = cx - hub.x
+      const dy = cy - hub.y
+      const dz = cz - hub.z
+      const distance = dx * dx + dy * dy + dz * dz
+      if (distance < nearestDistance) {
+        nearestDistance = distance
+        nearest = i
+      }
+    }
+    buckets[nearest].push(a, b, c)
+  }
+  for (let i = 0; i < buckets.length; i++) {
+    const indices = buckets[i]
+    if (indices.length === 0) continue
+    const hub = T90_WHEEL_CENTERS[i]
+    const center = new Vector3(hub.x, hub.y, hub.z)
+    let radius = 0
+    for (const vertex of indices) {
+      const p = positions[vertex]
+      radius = Math.max(radius, Math.hypot(p.y - center.y, p.z - center.z))
+    }
+    const wheelGeometry = new BufferGeometry()
+    for (const [name, attribute] of Object.entries(geometry.attributes)) {
+      wheelGeometry.setAttribute(name, attribute)
+    }
+    wheelGeometry.setIndex(indices)
+    const wheelMesh = new Mesh(wheelGeometry, mesh.material)
+    wheelMesh.name = 't90Wheel'
+    wheelMesh.castShadow = true
+    wheelMesh.receiveShadow = true
+    wheelMesh.frustumCulled = false
+    wheelMesh.matrixAutoUpdate = false
+    wheelMesh.matrix
+      .makeTranslation(-center.x, -center.y, -center.z)
+      .multiply(meshMatrix)
+    const pivot = createTankPivot(model, center, 'threatWheelPivot', {
+      // The T-90 faces +Z, so forward rolling is positive rotation around X.
+      axis: 'x',
+      sign: 1,
+      radius: Math.max(0.1, radius),
+    })
+    wheelMesh.matrixWorldNeedsUpdate = true
+    pivot.add(wheelMesh)
+  }
+  mesh.removeFromParent()
+}
+
+function rigT90(model: Object3D) {
+  model.updateMatrixWorld(true)
+  const turretMesh = findMeshByPrefix(model, 'Mesh_0023')
+  if (turretMesh) {
+    const bounds = new Box3().setFromObject(turretMesh)
+    const center = bounds.getCenter(new Vector3())
+    center.y = 0
+    const pivot = createTankPivot(model, center, 'threatTurretPivot')
+    const rootInverse = model.matrixWorld.clone().invert()
+    for (const prefix of T90_TURRET_MESHES) {
+      const mesh = findMeshByPrefix(model, prefix)
+      if (mesh) attachToTankPivot(mesh, pivot, center, rootInverse)
+    }
+  }
+  model.updateMatrixWorld(true)
+  const wheelMesh = findMeshByPrefix(model, 'Mesh_0037')
+  if (wheelMesh) splitT90Wheels(model, wheelMesh)
+}
+
+function rigMerkava(model: Object3D) {
+  model.updateMatrixWorld(true)
+  const turret = model.getObjectByName('turret')
+  if (turret) {
+    const bounds = new Box3().setFromObject(turret)
+    const center = bounds.getCenter(new Vector3())
+    center.y = 0
+    const pivot = createTankPivot(model, center, 'threatTurretPivot')
+    const rootInverse = model.matrixWorld.clone().invert()
+    attachToTankPivot(turret, pivot, center, rootInverse)
+  }
+  for (const name of MERKAVA_WHEELS) {
+    model.updateMatrixWorld(true)
+    const wheel = model.getObjectByName(name)
+    if (!wheel) continue
+    const bounds = new Box3().setFromObject(wheel)
+    const center = bounds.getCenter(new Vector3())
+    const size = bounds.getSize(new Vector3())
+    // Each wheel mesh holds the left/right pair, so spin about lateral Z.
+    const pivot = createTankPivot(model, center, 'threatWheelPivot', {
+      axis: 'z',
+      sign: -1,
+      radius: Math.max(0.05, Math.max(size.x, size.y) / 2),
+    })
+    const rootInverse = model.matrixWorld.clone().invert()
+    attachToTankPivot(wheel, pivot, center, rootInverse)
+  }
+}
+
+function prepareTankModel(model: Object3D, kind: ForestThreatKind) {
+  if (kind === 't90') rigT90(model)
+  else if (kind === 'merkava') rigMerkava(model)
+}
+
+function build(kind: ForestThreatKind): BuiltModel {
   switch (kind) {
     case 'wolf':
       return makeWolf()
@@ -874,6 +1104,25 @@ export function makeForestThreatView() {
     entry.arms = []
     entry.model = true
     entry.pose = null
+    entry.turret = null
+    entry.wheels = []
+    instance.traverse((node) => {
+      if (node.name === 'threatTurretPivot') entry.turret = node
+      else if (node.name === 'threatWheelPivot') {
+        const wheel = node.userData.threatWheel as
+          | { axis?: 'x' | 'z'; sign?: number; radius?: number }
+          | undefined
+        if (wheel && (wheel.axis === 'x' || wheel.axis === 'z')) {
+          entry.wheels.push({
+            pivot: node,
+            axis: wheel.axis,
+            sign: wheel.sign ?? 1,
+            radius: Math.max(0.08, (wheel.radius ?? 0.35) * template.modelScale * entry.jitter),
+            angle: 0,
+          })
+        }
+      }
+    })
     const mixer = new AnimationMixer(instance)
     let move: AnimationAction | null = null
     if (template.moveClip) {
@@ -924,6 +1173,9 @@ export function makeForestThreatView() {
         // The mixamo walk carries its own forward travel; drive it from the simulation instead.
         if (kind === 'zombie') for (const clip of gltf.animations) removeRootMotion(clip)
         model.updateMatrixWorld(true)
+        // Re-pivot tank turrets and wheels so they can move independently of the hull.
+        prepareTankModel(model, kind)
+        model.updateMatrixWorld(true)
         const bounds = new Box3()
         const poseClip = resolveClip(gltf.animations, asset.poseClip)
         if (poseClip) {
@@ -958,8 +1210,8 @@ export function makeForestThreatView() {
           }
         })
         const holder = new Group()
-        if (asset.scale) holder.scale.setScalar(asset.scale)
-        else if (asset.height) holder.scale.setScalar(asset.height / size.y)
+        const modelScale = asset.scale ?? (asset.height ? asset.height / size.y : 1)
+        holder.scale.setScalar(modelScale)
         holder.add(model)
         const orientation = new Group()
         orientation.rotation.y = asset.rotationY
@@ -971,6 +1223,7 @@ export function makeForestThreatView() {
           asset,
           moveClip: resolveClip(gltf.animations, asset.moveClip),
           attackClip: resolveClip(gltf.animations, asset.attackClip),
+          modelScale,
         }
         templates.set(kind, template)
         for (const entry of entries.values()) {
@@ -1039,6 +1292,8 @@ export function makeForestThreatView() {
           jitter,
           model: false,
           pose: null,
+          turret: built.turret ?? null,
+          wheels: built.wheels ?? [],
         }
         entries.set(threat.id, entry)
         group.add(root)
@@ -1047,6 +1302,7 @@ export function makeForestThreatView() {
         else if (threatModelAssets[threat.kind]) requestModel(threat.kind)
       }
       const moving = threat.state !== 'attack'
+      const tank = forestThreatSpecs[threat.kind].category === 'vehicle'
       const stride = threat.phase * entry.rate
       let bounce = 0
       if (entry.pose) {
@@ -1110,9 +1366,18 @@ export function makeForestThreatView() {
       entry.ring.position.y = 0.08 - bounce
       entry.ring.scale.setScalar(entry.radius * 1.15 * pulse)
       entry.badge.position.y = entry.height + 0.85 + Math.sin(time * 4.4 + threat.phase) * 0.08 - bounce
+      if (entry.turret) entry.turret.rotation.y = -threat.turretYaw
+      const rolled = threat.speed * dt
+      if (rolled !== 0) {
+        for (const wheel of entry.wheels) {
+          wheel.angle += rolled / wheel.radius
+          wheel.pivot.rotation[wheel.axis] = wheel.angle * wheel.sign
+        }
+      }
       entry.group.position.set(threat.x, threat.y + bounce, threat.z)
       entry.group.rotation.y = -threat.heading
-      entry.group.rotation.x = showMarkers && threat.state === 'attack' ? Math.sin(threat.phase * 7) * 0.07 : 0
+      entry.group.rotation.x =
+        !tank && showMarkers && threat.state === 'attack' ? Math.sin(threat.phase * 7) * 0.07 : 0
     }
     for (const [id, entry] of entries) {
       if (seen.has(id)) continue

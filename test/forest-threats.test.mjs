@@ -858,6 +858,40 @@ test('Combat vehicles keep their distance and fire shells at the player vehicle'
   assert.ok(Math.abs(hardShot.damage - forestThreatSpecs.merkava.damage * 1.5) < 1e-9)
 })
 
+test('Enemy tanks traverse their turrets instead of swinging the hull at the player', () => {
+  const wrap = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle))
+  for (const kind of ['t90', 'merkava']) {
+    const spec = forestThreatSpecs[kind]
+    assert.ok(spec.turretTraverse > 0, `${kind} has a powered turret ring`)
+    const threats = new ForestThreats(11)
+    const tank = threats.seedAmbient(kind, 0, -60, Math.PI)
+    const hullHeading = tank.heading
+    // The player circles to the tank's left inside firing range.
+    const player = { x: 30, z: 0 }
+    for (let i = 0; i < 6; i++) threats.update(1 / 60, player)
+    assert.equal(tank.state, 'attack')
+    assert.equal(tank.heading, hullHeading, `${kind} hull stays steady while firing`)
+    assert.ok(tank.turretYaw < -0.1, `${kind} turret starts slewing toward the moved player`)
+    const desired = Math.atan2(player.x - tank.x, -(player.z - tank.z))
+    // Within a second the turret settles on the player without the hull moving.
+    for (let i = 0; i < 60; i++) threats.update(1 / 60, player)
+    assert.equal(tank.heading, hullHeading, `${kind} hull never swings during the attack`)
+    assert.ok(
+      Math.abs(wrap(tank.heading + tank.turretYaw - desired)) < 1e-6,
+      `${kind} turret points at the player`,
+    )
+    // Swinging to the other side slews the turret back across the hull.
+    const otherSide = { x: -30, z: 0 }
+    const before = tank.turretYaw
+    for (let i = 0; i < 30; i++) threats.update(1 / 60, otherSide)
+    assert.equal(tank.heading, hullHeading)
+    assert.ok(tank.turretYaw > before + 0.2, `${kind} turret tracks across to the other flank`)
+    const otherDesired = Math.atan2(otherSide.x - tank.x, -(otherSide.z - tank.z))
+    for (let i = 0; i < 60; i++) threats.update(1 / 60, otherSide)
+    assert.ok(Math.abs(wrap(tank.heading + tank.turretYaw - otherDesired)) < 1e-6)
+  }
+})
+
 test('Combat vehicles demand anti-tank weapons and several hits, not a few rounds', () => {
   const towDamage = landVehicleTowSpecs['m2-bradley'].damage
   assert.ok(towDamage > 0)
@@ -1134,4 +1168,42 @@ test('Rhamphorhynchus and both combat vehicles use their GLB models with correct
   for (const root of roots) {
     assert.ok(root.children.some((child) => child.type === 'Sprite'))
   }
+})
+
+test('Enemy tank turrets and road wheels animate independently of the hull', () => {
+  const threats = new ForestThreats(0x88)
+  const tank = threats.seedAmbient('t90', 6, -30, 0)
+  tank.turretYaw = 0.6
+  tank.speed = 8
+  const view = makeForestThreatView()
+  view.update(threats.list, 0.5, 0.1)
+  let turret = null
+  const wheels = []
+  view.group.traverse((node) => {
+    if (node.name === 'threatTurretPivot') turret = node
+    else if (node.name === 'threatWheelPivot') wheels.push(node)
+  })
+  assert.ok(turret, 'the tank has a turret pivot separate from the hull')
+  assert.equal(wheels.length, 12, 'six road wheels per side')
+  assert.ok(Math.abs(turret.rotation.y + 0.6) < 1e-9, 'turret yaw is rendered relative to the hull')
+  assert.ok(wheels.every((wheel) => wheel.rotation.x < -0.1), 'road wheels roll while the tank drives')
+  const rolled = wheels[0].rotation.x
+  tank.speed = 0
+  view.update(threats.list, 0.6, 0.1)
+  assert.equal(wheels[0].rotation.x, rolled, 'wheels stop when the tank halts')
+  tank.state = 'attack'
+  tank.turretYaw = -0.4
+  view.update(threats.list, 0.7, 0.1)
+  assert.ok(Math.abs(turret.rotation.y - 0.4) < 1e-9)
+  let root = turret
+  while (root.parent && root.parent !== view.group) root = root.parent
+  assert.equal(root.rotation.x, 0, 'tanks do not rock their hull while firing')
+
+  const viewSource = readFileSync(new URL('../src/render/forest-threats.ts', import.meta.url), 'utf8')
+  assert.match(viewSource, /prepareTankModel\(model, kind\)/)
+  assert.match(viewSource, /function rigT90\(/)
+  assert.match(viewSource, /function rigMerkava\(/)
+  assert.match(viewSource, /function splitT90Wheels\(/)
+  assert.match(viewSource, /entry\.turret\.rotation\.y = -threat\.turretYaw/)
+  assert.match(viewSource, /wheel\.pivot\.rotation\[wheel\.axis\] = wheel\.angle \* wheel\.sign/)
 })

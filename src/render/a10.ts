@@ -24,8 +24,12 @@ import {
 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import {
+  a10BombGravity,
   a10BombPosition,
+  a10GunMuzzleSpeed,
+  a10GunSolution,
   a10PlanePose,
+  a10PlaneVelocity,
   type A10StrikeAssignment,
   type A10StrikePlan,
 } from '../simulation/a10-strike.ts'
@@ -147,7 +151,7 @@ function makeFallbackPlane() {
   return group
 }
 
-/** Renders the final A-10 pass: model flight, bombs, cannon tracers and explosions. */
+/** Renders the A-10 strike: model flight, guided bombs, cannon tracers and explosions. */
 export function makeA10StrikeView() {
   const group = new Group()
   const plane = new Group()
@@ -316,6 +320,7 @@ export function makeA10StrikeView() {
   let lastElapsed = 0
   let clock = 0
   let muzzleHot = false
+  const gunShots = new Map<A10StrikeAssignment, number>()
 
   const resetEffectPools = () => {
     for (const fireball of fireballs) {
@@ -336,6 +341,7 @@ export function makeA10StrikeView() {
     }
     streaks.length = 0
     streaksMesh.count = 0
+    gunShots.clear()
     muzzleHot = false
     muzzleFlash.visible = false
   }
@@ -399,7 +405,7 @@ export function makeA10StrikeView() {
 
   const spawnExplosion = (assignment: A10StrikeAssignment) => {
     const big = assignment.method === 'bomb'
-    const cy = assignment.y + assignment.height * 0.5
+    const cy = assignment.y + assignment.height * (big ? 0.5 : 0.55)
     const radius = Math.max(1, assignment.radius)
     // Fire core, rolling outer fireball and flattening shock rings on the ground.
     spawnFireball(assignment.x, cy, assignment.z, 1, big ? 7 : 4.2, big ? 0.5 : 0.3, big ? 1.6 : 0.8, [1, 0.4, 0.07])
@@ -453,7 +459,12 @@ export function makeA10StrikeView() {
     bomb.mesh.visible = true
   }
 
-  const fireGun = (assignment: A10StrikeAssignment, dt: number) => {
+  const fireGun = (
+    assignment: A10StrikeAssignment,
+    shots: number,
+    plan: A10StrikePlan,
+    elapsed: number,
+  ) => {
     plane.updateMatrixWorld(true)
     muzzleWorld.copy(muzzleLocal).applyMatrix4(plane.matrixWorld)
     muzzleHot = true
@@ -462,31 +473,46 @@ export function makeA10StrikeView() {
     muzzleFlash.scale.set(flash, flash, 1)
     muzzleFlash.visible = true
     targetPoint.set(assignment.x, assignment.y + assignment.height * 0.55, assignment.z)
-    const shots = Math.max(1, Math.min(4, Math.round(dt * 78)))
+    const aircraftVelocity = a10PlaneVelocity(plan, Math.min(plan.duration, elapsed))
     for (let i = 0; i < shots; i++) {
       if (streaks.length >= MAX_STREAKS) streaks.shift()
       const spread = 0.65 + assignment.radius * 0.35
       const tx = targetPoint.x + (Math.random() - 0.5) * spread * 2
       const ty = targetPoint.y + (Math.random() - 0.5) * spread * 1.6
       const tz = targetPoint.z + (Math.random() - 0.5) * spread * 2
-      shotDir.set(tx - muzzleWorld.x, ty - muzzleWorld.y, tz - muzzleWorld.z)
-      const distance = shotDir.length()
-      shotDir.divideScalar(Math.max(0.001, distance))
-      const speed = 940
+      const solution = a10GunSolution(
+        muzzleWorld,
+        aircraftVelocity,
+        { x: tx, y: ty, z: tz },
+        a10GunMuzzleSpeed,
+      )
+      if (!solution) continue
+      shotDir.set(solution.vx, solution.vy, solution.vz).normalize()
       streaks.push({
         x: muzzleWorld.x + shotDir.x * 1.5,
         y: muzzleWorld.y + shotDir.y * 1.5,
         z: muzzleWorld.z + shotDir.z * 1.5,
-        vx: shotDir.x * speed,
-        vy: shotDir.y * speed,
-        vz: shotDir.z * speed,
-        life: distance / speed + 0.04,
+        vx: solution.vx,
+        vy: solution.vy,
+        vz: solution.vz,
+        life: solution.timeOfFlight + 0.04,
         width: 0.13,
       })
     }
     // Brief cannon gas flash left in the air behind the muzzle.
-    if (Math.random() < Math.min(1, dt * 22)) {
-      spawnSmoke(muzzleWorld.x, muzzleWorld.y, muzzleWorld.z, -shotDir.x * 4, 0.6, -shotDir.z * 4, 0.5, 1.7, 0.34, 0.15)
+    if (Math.random() < 0.22) {
+      spawnSmoke(
+        muzzleWorld.x,
+        muzzleWorld.y,
+        muzzleWorld.z,
+        -shotDir.x * 4,
+        0.6,
+        -shotDir.z * 4,
+        0.5,
+        1.7,
+        0.34,
+        0.15,
+      )
     }
   }
 
@@ -536,6 +562,8 @@ export function makeA10StrikeView() {
     }
     for (let i = streaks.length - 1; i >= 0; i--) {
       const streak = streaks[i]
+      // GAU-8 rounds are ballistic after leaving the muzzle.
+      streak.vy -= a10BombGravity * dt
       streak.x += streak.vx * dt
       streak.y += streak.vy * dt
       streak.z += streak.vz * dt
@@ -633,8 +661,22 @@ export function makeA10StrikeView() {
       if (lastElapsed < assignment.startAt && assignment.startAt <= t) {
         if (assignment.method === 'bomb') spawnBomb(assignment)
       }
-      if (assignment.method === 'gun' && t >= assignment.startAt && t <= assignment.at) {
-        fireGun(assignment, step)
+      if (assignment.method === 'gun') {
+        const burst = assignment.burst > 0 ? assignment.burst : 0.18
+        const burstEnd = assignment.startAt + burst
+        if (lastElapsed < burstEnd && t >= assignment.startAt) {
+          const rounds = Math.max(1, assignment.rounds)
+          const firedWindow = Math.min(t, burstEnd) - assignment.startAt
+          const targetShots = Math.max(
+            1,
+            Math.min(rounds, Math.ceil((Math.max(0, firedWindow) / burst) * rounds)),
+          )
+          const already = gunShots.get(assignment) ?? 0
+          if (targetShots > already) {
+            fireGun(assignment, targetShots - already, plan, Math.max(assignment.startAt, t))
+            gunShots.set(assignment, targetShots)
+          }
+        }
       }
       if (lastElapsed < assignment.at && assignment.at <= t) {
         spawnExplosion(assignment)

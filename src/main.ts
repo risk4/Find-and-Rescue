@@ -675,6 +675,8 @@ async function launch() {
   let forestSummaryShown = false
   let forestCriticalNotified = false
   let forestModeSynced = false
+  let finaleStrikeHandled = false
+  let strikeHoldNotified = false
   const incomingShells: EnemyShell[] = []
 
   function hurtForestVehicle(amount: number) {
@@ -741,6 +743,8 @@ async function launch() {
       z: threat.z,
       radius: forestThreatSpecs[threat.kind].radius,
       height: forestThreatSpecs[threat.kind].height,
+      vx: threat.vx,
+      vz: threat.vz,
     }))
   }
   function callForestAirSupport() {
@@ -1095,6 +1099,8 @@ async function launch() {
     incomingShells.length = 0
     enemyFire?.clear()
     forestModeSynced = false
+    finaleStrikeHandled = false
+    strikeHoldNotified = false
     a10Strike?.reset()
     a10View?.clear()
     forestTime = 0
@@ -1383,12 +1389,16 @@ async function launch() {
             forestTime += dt
             if (
               a10Strike &&
-              !a10Strike.plan &&
+              !finaleStrikeHandled &&
               forestTime >= forestMissionSeconds - a10StrikeLeadSeconds
             ) {
-              a10Strike.start(strikeTargets(), landVehicle.position, landVehicle.heading)
-              notify('Bantuan datang! A-10 Warthog mengebom dan menembaki ancaman tersisa', 4200)
-              sound.a10('arrive', 0)
+              finaleStrikeHandled = true
+              // A manual strike still in progress already covers the finale.
+              if (!a10Strike.plan) {
+                a10Strike.start(strikeTargets(), landVehicle.position, landVehicle.heading)
+                notify('Bantuan datang! A-10 Warthog mengebom dan menembaki ancaman tersisa', 4200)
+                sound.a10('arrive', 0)
+              }
             }
             if (a10Strike?.plan) {
               a10Strike.syncTargets(strikeTargets())
@@ -1397,13 +1407,26 @@ async function launch() {
                 const pan = threatPan(event.x, event.z)
                 if (event.method === 'bomb') sound.explosion(pan, event.threat ? 1 : 0.7)
                 else sound.a10('cannon', pan)
-                if (event.threat && event.id > 0) {
+                if (event.method === 'bomb') {
+                  // Blast resolves with the bomb armour profile; a direct hit
+                  // at the blast centre still kills both T-90M3 and Merkava IV.
+                  const splash = forestThreats.blast(
+                    event.x,
+                    event.z,
+                    event.blastRadius,
+                    event.damage,
+                    0,
+                    'bomb',
+                  )
+                  for (const splashEvent of splash) reportForestThreatEvent(splashEvent)
+                } else if (event.threat && event.id > 0) {
                   applyForestThreatHit(
                     event.id,
-                    1e9,
+                    event.damage,
                     event.x,
-                    event.y + event.height * 0.5,
+                    event.y + event.height * 0.55,
                     event.z,
+                    'autocannon',
                   )
                 }
               }
@@ -1439,7 +1462,21 @@ async function launch() {
             }
             // Land any tank shells that have reached their aim point this frame.
             stepEnemyShells(dt)
-            if (landVehicle.damage >= 1 || forestTime >= forestMissionSeconds) {
+            // If the Warthog's multi-pass strike is still running when the
+            // 05:00 countdown ends, wait for it to finish clearing threats.
+            const strikeStillActive = Boolean(a10Strike?.plan)
+            if (
+              forestTime >= forestMissionSeconds &&
+              strikeStillActive &&
+              !strikeHoldNotified &&
+              !forestSummaryShown
+            ) {
+              strikeHoldNotified = true
+              notify('A-10 masih membersihkan ancaman tersisa', 2600)
+            }
+            const missionComplete =
+              forestTime >= forestMissionSeconds && !strikeStillActive
+            if (landVehicle.damage >= 1 || missionComplete) {
               forestSummaryShown = true
               const survived = landVehicle.damage < 1 && forestTime >= forestMissionSeconds
               const seconds = Math.min(forestMissionSeconds, forestTime)

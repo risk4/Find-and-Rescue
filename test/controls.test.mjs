@@ -166,8 +166,17 @@ test('Forest damage paths tag TOW warheads and tracer rounds so vehicle armour a
   // Armour explanation appears the first time a weapon fails against a tank.
   assert.match(main, /function showArmorHint\(\)/)
   assert.match(main, /if \(deflected \|\| event\.weapon === 'autocannon'\) showArmorHint\(\)/)
-  // Only the scripted A-10 finale stays untyped and bypasses armour.
-  assert.match(main, /applyForestThreatHit\(\s*event\.id,\s*1e9,/)
+  // The A-10 resolves its weapons through real armour families: bombs use the
+  // blast profile, cannon bursts use the 30 mm autocannon profile.
+  assert.doesNotMatch(main, /applyForestThreatHit\(\s*event\.id,\s*1e9,/)
+  assert.match(
+    main,
+    /forestThreats\.blast\(\s*event\.x,\s*event\.z,\s*event\.blastRadius,\s*event\.damage,\s*0,\s*'bomb',?\s*\)/,
+  )
+  assert.match(
+    main,
+    /applyForestThreatHit\(\s*event\.id,\s*event\.damage,[\s\S]*?'autocannon',?\s*\)/,
+  )
   // Help copy tells the player which weapons work and how many hits they need.
   assert.ok(forestHud.includes('2 rudal untuk T-90M3 dan 3 rudal untuk Merkava Mark IV'))
   assert.ok(forestHud.includes('senapan mesin 7,62 mm (M240C) dan .50 cal (Humvee) memantul'))

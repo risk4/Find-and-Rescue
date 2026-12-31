@@ -24,7 +24,7 @@ export type ForestThreatMode = 'creature' | 'vehicle' | 'mixed'
  * to some of them: rifle and heavy machine-gun rounds glance off, autocannon
  * rounds need sustained bursts and TOW missiles are the dedicated anti-tank arm.
  */
-export type ForestArmorWeapon = 'rifle' | 'heavy-mg' | 'autocannon' | 'tow' | 'ram'
+export type ForestArmorWeapon = 'rifle' | 'heavy-mg' | 'autocannon' | 'tow' | 'bomb' | 'ram'
 
 /**
  * Damage multipliers for an armoured vehicle threat per weapon family.
@@ -181,7 +181,7 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
     // Two 152 mm TOW warheads (2 x 250) are needed to knock it out; 25/30 mm
     // autocannon rounds deal two thirds damage, so a long burst is required.
     health: 500,
-    armor: { rifle: 0, 'heavy-mg': 0, autocannon: 2 / 3, tow: 1, ram: 0 },
+    armor: { rifle: 0, 'heavy-mg': 0, autocannon: 2 / 3, tow: 1, bomb: 1, ram: 0 },
     speed: 8.2,
     damage: 0.12,
     attackRange: 92,
@@ -202,7 +202,7 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
     // Heavier, longer-ranged tank whose shells hit harder. Three TOW warheads
     // (3 x 250) are needed, and autocannon rounds only deal half damage.
     health: 750,
-    armor: { rifle: 0, 'heavy-mg': 0, autocannon: 0.5, tow: 1, ram: 0 },
+    armor: { rifle: 0, 'heavy-mg': 0, autocannon: 0.5, tow: 1, bomb: 1, ram: 0 },
     speed: 7.4,
     damage: 0.15,
     attackRange: 104,
@@ -220,7 +220,7 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
 /**
  * Damage a weapon family actually deals to a threat. Creatures have no armour
  * and take the full hit; armoured vehicles scale it by their armour profile.
- * Omitting the weapon (scripted kills such as the A-10 finale) bypasses armour.
+ * Omitting the weapon (scripted or test kills) bypasses armour.
  */
 export function forestArmorDamage(spec: ForestThreatSpec, damage: number, weapon?: ForestArmorWeapon) {
   const base = Math.max(0, damage)
@@ -681,7 +681,7 @@ export class ForestThreats {
    * Apply weapon damage to a threat. Armoured vehicles scale damage by the
    * attacking weapon family; rounds that cannot penetrate (rifle, heavy MG,
    * ramming) return a harmless `deflected` event and leave health untouched.
-   * Omit `weapon` only for scripted kills such as the A-10 finale.
+   * Omit `weapon` only for scripted or test kills that should bypass armour.
    */
   hit(id: number, damage: number, weapon?: ForestArmorWeapon): ForestThreatEvent | null {
     const index = this.list.findIndex((threat) => threat.id === id)
@@ -725,12 +725,19 @@ export class ForestThreats {
   }
 
   /**
-   * Applies a TOW blast to every other threat inside `radius`, scaling damage
-   * by each target's distance from the impact. The warhead resolves as a TOW
-   * hit, so armoured vehicles use their TOW armour multiplier. Events are
-   * returned nearest first; `excludeId` skips a target that already took the direct hit.
+   * Applies an area blast to every other threat inside `radius`, scaling damage
+   * by each target's distance from the impact. It resolves with `weapon` (TOW
+   * by default, or a bomb), so armoured vehicles use that weapon's multiplier.
+   * Events are returned nearest first; `excludeId` skips the direct-hit target.
    */
-  blast(x: number, z: number, radius: number, damage: number, excludeId = 0): ForestThreatEvent[] {
+  blast(
+    x: number,
+    z: number,
+    radius: number,
+    damage: number,
+    excludeId = 0,
+    weapon: ForestArmorWeapon = 'tow',
+  ): ForestThreatEvent[] {
     const candidates: { threat: ForestThreat; distance: number }[] = []
     for (const threat of this.list) {
       if (threat.id === excludeId) continue
@@ -744,7 +751,7 @@ export class ForestThreats {
       const event = this.hit(
         threat.id,
         damage * forestBlastFalloff(distance, radius),
-        'tow',
+        weapon,
       )
       if (event) events.push(event)
     }

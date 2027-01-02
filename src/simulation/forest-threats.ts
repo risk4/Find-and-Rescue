@@ -64,6 +64,9 @@ export interface ForestThreatSpec {
   turretTraverse?: number
 }
 
+/** Aiming tolerance for a tank gun (about 1.7 degrees): the gunner waits for the turret to settle. */
+export const forestTurretAimTolerance = 0.03
+
 export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
   wolf: {
     id: 'wolf',
@@ -185,7 +188,8 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
     speed: 8.2,
     damage: 0.12,
     attackRange: 92,
-    attackInterval: 3.6,
+    // 2A46M-5 carousel autoloader: about 7-8 s per round, so 7.5 s between shells.
+    attackInterval: 7.5,
     radius: 3,
     height: 2.4,
     pack: 1,
@@ -193,7 +197,8 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
     shellSpeed: 120,
     blastRadius: 3.8,
     // The turret slews on its ring like the player's Bradley instead of swinging the hull.
-    turretTraverse: 2,
+    // 2E42-2 stabilised ring: a full 360 degrees takes about 21 s (17 deg/s = 0.30 rad/s).
+    turretTraverse: 0.3,
   },
   merkava: {
     id: 'merkava',
@@ -206,14 +211,16 @@ export const forestThreatSpecs: Record<ForestThreatKind, ForestThreatSpec> = {
     speed: 7.4,
     damage: 0.15,
     attackRange: 104,
-    attackInterval: 4,
+    // Human loader feeding the 120 mm gun from the 10-round revolving magazine: about 7 s.
+    attackInterval: 7,
     radius: 3.2,
     height: 3.2,
     pack: 1,
     ranged: true,
     shellSpeed: 135,
     blastRadius: 3.4,
-    turretTraverse: 2,
+    // Electric Elbit turret drive: a full 360 degrees takes about 12 s (30 deg/s = 0.52 rad/s).
+    turretTraverse: 0.52,
   },
 }
 
@@ -597,6 +604,7 @@ export class ForestThreats {
       // Armed vehicles keep their hull steady and slew the turret onto the player,
       // like the player's own turreted vehicles, instead of swinging the whole tank.
       const turretRate = spec.turretTraverse ?? 0
+      let turretAimed = true
       const slewTurret = () => {
         if (turretRate <= 0) return
         const targetYaw = wrapAngle(desired - threat.heading)
@@ -604,6 +612,9 @@ export class ForestThreats {
         threat.turretYaw = wrapAngle(
           threat.turretYaw + clamp(wrapAngle(targetYaw - threat.turretYaw), -limit, limit),
         )
+        // A gunner cannot fire until the turret has settled on the target; the
+        // reload clock keeps running independently while the turret slews.
+        turretAimed = Math.abs(wrapAngle(targetYaw - threat.turretYaw)) <= forestTurretAimTolerance
       }
       if (distance <= spec.attackRange) {
         threat.state = 'attack'
@@ -613,7 +624,7 @@ export class ForestThreats {
         if (!spec.ranged && distance > 0.001) threat.heading = desired
         slewTurret()
         if (flying) threat.y = groundHeight(threat.x, threat.z) + spec.hover! * 0.3
-        if (threat.cooldown <= 0) {
+        if (threat.cooldown <= 0 && turretAimed) {
           threat.cooldown = spec.attackInterval
           const event: ForestThreatEvent = {
             type: 'attack',

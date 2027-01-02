@@ -21,6 +21,7 @@ import {
   forestTowBlastCenter,
   forestTowBlastEdge,
   forestTowBlastRadius,
+  forestTurretAimTolerance,
   forestWaveInterval,
   isForestThreatMode,
   maxForestThreats,
@@ -819,8 +820,8 @@ test('Combat vehicles keep their distance and fire shells at the player vehicle'
   const ranged = forestThreatKinds.filter((kind) => forestThreatSpecs[kind].ranged)
   assert.deepEqual(ranged.sort(), ['merkava', 't90'])
   const threats = new ForestThreats(11)
-  const tank = threats.seedAmbient('t90', 0, -60, 0)
-  const far = threats.seedAmbient('merkava', 0, 200, 0)
+  const tank = threats.seedAmbient('t90', 0, -60, Math.PI)
+  const far = threats.seedAmbient('merkava', 0, 200, Math.PI)
   tank.cooldown = 0
   const events = threats.update(0.1, { x: 0, z: 0 })
   const shot = events.find((event) => event.type === 'attack' && event.id === tank.id)
@@ -851,45 +852,141 @@ test('Combat vehicles keep their distance and fire shells at the player vehicle'
 
   // Difficulty scales shell damage too.
   const hard = new ForestThreats(3, 1.5)
-  const hardTank = hard.seedAmbient('merkava', 0, -80, 0)
+  const hardTank = hard.seedAmbient('merkava', 0, -80, Math.PI)
   hardTank.cooldown = 0
   const hardShot = hard.update(0.1, { x: 0, z: 0 }).find((event) => event.type === 'attack')
   assert.ok(hardShot?.ranged)
   assert.ok(Math.abs(hardShot.damage - forestThreatSpecs.merkava.damage * 1.5) < 1e-9)
 })
 
-test('Enemy tanks traverse their turrets instead of swinging the hull at the player', () => {
+test('Enemy tanks traverse their turrets at real-world slew speeds instead of swinging the hull', () => {
   const wrap = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle))
+  // Real turret rings: T-90M ~17 deg/s (360 deg in 21 s), Merkava Mk IV ~30 deg/s (360 deg in 12 s).
+  const expectedDegPerSec = { t90: [12, 25], merkava: [24, 36] }
   for (const kind of ['t90', 'merkava']) {
     const spec = forestThreatSpecs[kind]
     assert.ok(spec.turretTraverse > 0, `${kind} has a powered turret ring`)
+    const degPerSec = (spec.turretTraverse * 180) / Math.PI
+    const [minDeg, maxDeg] = expectedDegPerSec[kind]
+    assert.ok(
+      degPerSec >= minDeg && degPerSec <= maxDeg,
+      `${kind} turret slews at a realistic ${degPerSec.toFixed(1)} deg/s`,
+    )
     const threats = new ForestThreats(11)
     const tank = threats.seedAmbient(kind, 0, -60, Math.PI)
     const hullHeading = tank.heading
-    // The player circles to the tank's left inside firing range.
-    const player = { x: 30, z: 0 }
+    // The player circles behind the tank inside firing range (a full 180-degree slew).
+    const player = { x: 0, z: -100 }
     for (let i = 0; i < 6; i++) threats.update(1 / 60, player)
     assert.equal(tank.state, 'attack')
     assert.equal(tank.heading, hullHeading, `${kind} hull stays steady while firing`)
-    assert.ok(tank.turretYaw < -0.1, `${kind} turret starts slewing toward the moved player`)
-    const desired = Math.atan2(player.x - tank.x, -(player.z - tank.z))
-    // Within a second the turret settles on the player without the hull moving.
+    assert.ok(Math.abs(tank.turretYaw) > 0, `${kind} turret starts slewing toward the player behind the hull`)
+    // One second of slewing turns the turret exactly one traverse-rate's worth.
+    const before = tank.turretYaw
     for (let i = 0; i < 60; i++) threats.update(1 / 60, player)
+    const slew = Math.abs(wrap(tank.turretYaw - before))
+    assert.ok(
+      Math.abs(slew - spec.turretTraverse) < 0.02,
+      `${kind} slews at ${degPerSec.toFixed(1)} deg/s, not an arcade snap`,
+    )
+    // A target behind the hull takes several seconds to bring under the gun.
+    const desired = Math.atan2(player.x - tank.x, -(player.z - tank.z))
+    const targetYaw = wrap(desired - hullHeading)
+    const remaining = Math.abs(wrap(targetYaw - tank.turretYaw))
+    assert.ok(remaining / spec.turretTraverse > 4, `${kind} turret needs real time to settle`)
+    for (let i = 0; i < Math.ceil((remaining / spec.turretTraverse + 0.2) * 60); i++) {
+      threats.update(1 / 60, player)
+    }
     assert.equal(tank.heading, hullHeading, `${kind} hull never swings during the attack`)
     assert.ok(
       Math.abs(wrap(tank.heading + tank.turretYaw - desired)) < 1e-6,
       `${kind} turret points at the player`,
     )
-    // Swinging to the other side slews the turret back across the hull.
-    const otherSide = { x: -30, z: 0 }
-    const before = tank.turretYaw
-    for (let i = 0; i < 30; i++) threats.update(1 / 60, otherSide)
-    assert.equal(tank.heading, hullHeading)
-    assert.ok(tank.turretYaw > before + 0.2, `${kind} turret tracks across to the other flank`)
+    // Swinging to the tank's left slews the turret back across the hull at the same rate.
+    const otherSide = { x: 30, z: 0 }
     const otherDesired = Math.atan2(otherSide.x - tank.x, -(otherSide.z - tank.z))
-    for (let i = 0; i < 60; i++) threats.update(1 / 60, otherSide)
+    const otherTarget = wrap(otherDesired - hullHeading)
+    const beforeBack = tank.turretYaw
+    const backSeconds = Math.abs(wrap(otherTarget - beforeBack)) / spec.turretTraverse
+    for (let i = 0; i < 30; i++) threats.update(1 / 60, otherSide)
+    const turned = Math.abs(wrap(tank.turretYaw - beforeBack))
+    assert.equal(tank.heading, hullHeading)
+    assert.ok(Math.abs(turned - spec.turretTraverse * 0.5) < 0.02, `${kind} turret tracks across at its rated speed`)
+    for (let i = 0; i < Math.ceil((backSeconds + 0.2) * 60); i++) threats.update(1 / 60, otherSide)
     assert.ok(Math.abs(wrap(tank.heading + tank.turretYaw - otherDesired)) < 1e-6)
   }
+})
+
+test('Enemy tank main guns use realistic reload cycles and wait for the turret to lay on target', () => {
+  const t90 = forestThreatSpecs.t90
+  const merkava = forestThreatSpecs.merkava
+  // T-90M carousel autoloader ~7-8 s; Merkava Mk IV loader ~6-9 s.
+  assert.ok(t90.attackInterval >= 7 && t90.attackInterval <= 8, `T-90 reload ${t90.attackInterval} s`)
+  assert.ok(
+    merkava.attackInterval >= 6 && merkava.attackInterval <= 9,
+    `Merkava reload ${merkava.attackInterval} s`,
+  )
+
+  const threats = new ForestThreats(13)
+  const tank = threats.seedAmbient('t90', 0, -60, Math.PI)
+  tank.turretYaw = 1.2
+  tank.cooldown = 0
+  let elapsed = 0
+  let firedAt = -1
+  for (let i = 0; i < 600; i++) {
+    elapsed += 1 / 60
+    const events = threats.update(1 / 60, { x: 0, z: 0 })
+    if (events.some((event) => event.type === 'attack' && event.id === tank.id)) {
+      firedAt = elapsed
+      break
+    }
+  }
+  // 1.2 rad of turret traverse at 0.30 rad/s takes about 4 s even with the gun loaded.
+  const slewTime = (1.2 - forestTurretAimTolerance) / t90.turretTraverse
+  assert.ok(firedAt > slewTime - 0.1, `tank holds fire while the turret is still slewing (${firedAt} s)`)
+  assert.ok(firedAt < slewTime + 0.3, `tank fires once the turret settles (${firedAt} s)`)
+  assert.ok(Math.abs(tank.cooldown - t90.attackInterval) < 0.05, 'the full reload cycle starts on firing')
+  assert.ok(tank.cooldown > 7, 'the next shell waits for the real reload cycle')
+
+  // No shell for the next several seconds of reload.
+  elapsed = 0
+  for (let i = 0; i < 400; i++) {
+    elapsed += 1 / 60
+    const events = threats.update(1 / 60, { x: 0, z: 0 })
+    assert.equal(
+      events.filter((event) => event.type === 'attack' && event.id === tank.id).length,
+      0,
+      `no shell ${elapsed.toFixed(2)} s into the ${t90.attackInterval} s reload`,
+    )
+  }
+  // Reload completes while the player flanks the tank; it fires only after the turret catches up.
+  const flank = { x: 30, z: 0 }
+  const reloadLeft = tank.cooldown
+  assert.ok(Math.abs(reloadLeft - (t90.attackInterval - 400 / 60)) < 0.05)
+  let flankElapsed = 0
+  let reloadDoneAt = -1
+  let flankShotAt = -1
+  for (let i = 0; i < 1200; i++) {
+    flankElapsed += 1 / 60
+    const events = threats.update(1 / 60, flank)
+    if (reloadDoneAt < 0 && tank.cooldown <= 0) reloadDoneAt = flankElapsed
+    if (events.some((event) => event.type === 'attack' && event.id === tank.id)) {
+      flankShotAt = flankElapsed
+      break
+    }
+  }
+  // 400 frames = 6.667 s already spent reloading, so the 7.5 s reload finishes ~0.83 s into the flank.
+  assert.ok(reloadDoneAt > reloadLeft - 0.05 && reloadDoneAt < reloadLeft + 0.1, 'reload keeps running while the turret slews')
+  assert.ok(flankShotAt > reloadDoneAt + 0.4, 'the loaded gun waits for the turret to reach the new flank target')
+  const desired = Math.atan2(flank.x - tank.x, -(flank.z - tank.z))
+  const offTarget = Math.atan2(
+    Math.sin(tank.heading + tank.turretYaw - desired),
+    Math.cos(tank.heading + tank.turretYaw - desired),
+  )
+  assert.ok(
+    Math.abs(offTarget) <= forestTurretAimTolerance + 1e-6,
+    'the flank shot only leaves once the turret is laid on target',
+  )
 })
 
 test('Combat vehicles demand anti-tank weapons and several hits, not a few rounds', () => {
